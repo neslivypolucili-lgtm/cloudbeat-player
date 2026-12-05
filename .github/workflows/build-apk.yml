@@ -3,6 +3,9 @@ name: Build Android APK
 on:
   workflow_dispatch:
 
+env:
+  CI: "1"
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -25,7 +28,7 @@ jobs:
         run: npm install --legacy-peer-deps
 
       - name: Prebuild Android project
-        run: npx --yes expo@52.0.0 prebuild --platform android --no-install --non-interactive
+        run: ./node_modules/.bin/expo prebuild --platform android
 
       - name: Build APK
         working-directory: android
