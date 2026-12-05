@@ -22,10 +22,10 @@ jobs:
           java-version: '17'
 
       - name: Install dependencies
-        run: npm install
+        run: npm install --legacy-peer-deps
 
       - name: Prebuild Android project
-        run: npx expo prebuild --platform android --non-interactive
+        run: npx --yes expo@52.0.0 prebuild --platform android --no-install --non-interactive
 
       - name: Build APK
         working-directory: android
