@@ -23,7 +23,6 @@
       ]
     },
     "plugins": [
-      "./withKotlinFix.js",
       [
         "expo-media-library",
         {
