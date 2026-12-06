@@ -5,7 +5,7 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
-    "icon": "./assets/icon.png",
+    "icon": "./icon.png",
     "splash": {
       "resizeMode": "contain",
       "backgroundColor": "#0A0F0C"
@@ -13,7 +13,7 @@
     "android": {
       "package": "com.neslivys.cloudbeatplayer",
       "adaptiveIcon": {
-        "foregroundImage": "./assets/icon.png",
+        "foregroundImage": "./icon.png",
         "backgroundColor": "#0A0F0C"
       },
       "permissions": [
