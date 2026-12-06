@@ -17,6 +17,18 @@ import * as MediaLibrary from 'expo-media-library';
 import Slider from '@react-native-community/slider';
 import { Ionicons } from '@expo/vector-icons';
 
+let TrackPlayer = null;
+let TP_Capability = null;
+let TP_Event = null;
+try {
+  const tp = require('react-native-track-player');
+  TrackPlayer = tp.default || tp;
+  TP_Capability = tp.Capability;
+  TP_Event = tp.Event;
+} catch (e) {
+  TrackPlayer = null;
+}
+
 const COLORS = {
   bg: '#0A0F0C',
   surface: '#121B15',
@@ -50,6 +62,8 @@ export default function App() {
   const [tracks, setTracks] = useState([]);
   const [loadingTracks, setLoadingTracks] = useState(false);
   const [permissionDenied, setPermissionDenied] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [playlistSearchQuery, setPlaylistSearchQuery] = useState('');
 
   const [playlists, setPlaylists] = useState([
     { id: 'pl_default', name: 'Избранное', trackIds: [] },
@@ -68,6 +82,7 @@ export default function App() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [modeKey, setModeKey] = useState('normal');
   const modeKeyRef = useRef('normal');
+  const [notifReady, setNotifReady] = useState(false);
 
   const [position, setPosition] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -90,6 +105,74 @@ export default function App() {
   useEffect(() => {
     currentIndexRef.current = currentIndex;
   }, [currentIndex]);
+
+  const syncNotification = async (track, playing) => {
+    if (!TrackPlayer || !track) return;
+    try {
+      if (!notifReady) {
+        await TrackPlayer.setupPlayer();
+        if (TP_Capability) {
+          await TrackPlayer.updateOptions({
+            capabilities: [
+              TP_Capability.Play,
+              TP_Capability.Pause,
+              TP_Capability.SkipToNext,
+              TP_Capability.SkipToPrevious,
+              TP_Capability.SeekTo,
+            ],
+            compactCapabilities: [
+              TP_Capability.Play,
+              TP_Capability.Pause,
+              TP_Capability.SkipToNext,
+            ],
+          });
+        }
+        setNotifReady(true);
+      }
+      await TrackPlayer.reset();
+      await TrackPlayer.add({
+        id: track.id,
+        url: track.uri,
+        title: track.title,
+        artist: 'CloudBeat Player',
+      });
+      if (playing) {
+        await TrackPlayer.play();
+      } else {
+        await TrackPlayer.pause();
+      }
+    } catch (e) {
+      // Игнорируем ошибку уведомления, чтобы не мешать основному звуку
+    }
+  };
+
+  useEffect(() => {
+    if (!TrackPlayer || !TP_Event) return;
+    const subs = [
+      TrackPlayer.addEventListener(TP_Event.RemotePlay, () => {
+        togglePlay();
+      }),
+      TrackPlayer.addEventListener(TP_Event.RemotePause, () => {
+        togglePlay();
+      }),
+      TrackPlayer.addEventListener(TP_Event.RemoteNext, () => {
+        playNextTrack();
+      }),
+      TrackPlayer.addEventListener(TP_Event.RemotePrevious, () => {
+        playPrevTrack();
+      }),
+      TrackPlayer.addEventListener(TP_Event.RemoteSeek, async (event) => {
+        if (soundRef.current && typeof event.position === 'number') {
+          const ms = Math.max(0, Math.floor(event.position * 1000));
+          await soundRef.current.setPositionAsync(ms).catch(() => {});
+          setPosition(ms);
+        }
+      }),
+    ];
+    return () => {
+      subs.forEach((s) => s && s.remove && s.remove());
+    };
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -197,6 +280,7 @@ export default function App() {
 
       setSound(newSound);
       setIsPlaying(true);
+      syncNotification(track, true);
     } catch (e) {
       Alert.alert('Ошибка воспроизведения', e.message);
     }
@@ -232,10 +316,12 @@ export default function App() {
       if (isPlaying) {
         await soundRef.current.pauseAsync();
         setIsPlaying(false);
+        if (TrackPlayer) TrackPlayer.pause().catch(() => {});
       } else {
         await soundRef.current.setRateAsync(currentMode.rate, false);
         await soundRef.current.playAsync();
         setIsPlaying(true);
+        if (TrackPlayer) TrackPlayer.play().catch(() => {});
       }
     } catch (e) {
       Alert.alert('Ошибка паузы/пуска', e.message);
@@ -321,9 +407,20 @@ export default function App() {
 
   const currentTrack = currentIndex >= 0 && queue[currentIndex] ? queue[currentIndex] : null;
   const activePlaylist = playlists.find((p) => p.id === activePlaylistId) || null;
-  const activePlaylistTracks = activePlaylist
+
+  const filteredTracks = searchQuery.trim()
+    ? tracks.filter((t) => t.title.toLowerCase().includes(searchQuery.trim().toLowerCase()))
+    : tracks;
+
+  const rawPlaylistTracks = activePlaylist
     ? activePlaylist.trackIds.map((id) => tracks.find((t) => t.id === id)).filter(Boolean)
     : [];
+
+  const filteredPlaylistTracks = playlistSearchQuery.trim()
+    ? rawPlaylistTracks.filter((t) =>
+        t.title.toLowerCase().includes(playlistSearchQuery.trim().toLowerCase())
+      )
+    : rawPlaylistTracks;
 
   return (
     <SafeAreaView style={styles.container}>
@@ -415,11 +512,29 @@ export default function App() {
       {tab === 'library' && (
         <View style={styles.screen}>
           <View style={styles.topRow}>
-            <Text style={styles.header}>Треки ({tracks.length})</Text>
+            <Text style={styles.header}>
+              Треки ({searchQuery.trim() ? `${filteredTracks.length}/${tracks.length}` : tracks.length})
+            </Text>
             <TouchableOpacity style={styles.chipBtn} onPress={loadLocalTracks}>
               <Ionicons name="refresh" size={18} color={COLORS.text} />
               <Text style={styles.chipText}>Обновить</Text>
             </TouchableOpacity>
+          </View>
+
+          <View style={styles.searchBox}>
+            <Ionicons name="search" size={18} color={COLORS.textDim} />
+            <TextInput
+              style={styles.searchInput}
+              placeholder="Поиск трека..."
+              placeholderTextColor={COLORS.textDim}
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+            />
+            {searchQuery.length > 0 && (
+              <TouchableOpacity onPress={() => setSearchQuery('')}>
+                <Ionicons name="close-circle" size={18} color={COLORS.textMuted} />
+              </TouchableOpacity>
+            )}
           </View>
 
           {loadingTracks && (
@@ -428,22 +543,25 @@ export default function App() {
 
           {!loadingTracks && (
             <FlatList
-              data={tracks}
+              data={filteredTracks}
               keyExtractor={(item) => item.id}
               ListEmptyComponent={
                 <Text style={styles.empty}>
                   {permissionDenied
                     ? 'Нет доступа к аудио. Нажмите «Обновить» или выдайте разрешение в настройках.'
+                    : searchQuery.trim()
+                    ? 'По вашему запросу ничего не найдено'
                     : 'Аудиофайлы на устройстве не найдены'}
                 </Text>
               }
-              renderItem={({ item, index }) => {
+              renderItem={({ item }) => {
                 const isCurrent = currentTrack?.id === item.id;
+                const realIndex = tracks.findIndex((t) => t.id === item.id);
                 return (
                   <View style={[styles.rowCard, isCurrent && styles.rowCardActive]}>
                     <TouchableOpacity
                       style={styles.rowMain}
-                      onPress={() => playFromQueue(index, tracks)}
+                      onPress={() => playFromQueue(realIndex >= 0 ? realIndex : 0, tracks)}
                     >
                       <Ionicons
                         name={isCurrent && isPlaying ? 'volume-high' : 'musical-note'}
@@ -499,7 +617,10 @@ export default function App() {
                 <View style={styles.rowCard}>
                   <TouchableOpacity
                     style={styles.rowMain}
-                    onPress={() => setActivePlaylistId(item.id)}
+                    onPress={() => {
+                      setPlaylistSearchQuery('');
+                      setActivePlaylistId(item.id);
+                    }}
                   >
                     <Ionicons name="albums-outline" size={22} color={COLORS.accent} />
                     <View style={{ marginLeft: 12, flex: 1 }}>
@@ -522,7 +643,10 @@ export default function App() {
               <View style={styles.subHeaderRow}>
                 <TouchableOpacity
                   style={styles.chipBtn}
-                  onPress={() => setActivePlaylistId(null)}
+                  onPress={() => {
+                    setPlaylistSearchQuery('');
+                    setActivePlaylistId(null);
+                  }}
                 >
                   <Ionicons name="arrow-back" size={18} color={COLORS.text} />
                   <Text style={styles.chipText}>Все плейлисты</Text>
@@ -538,37 +662,60 @@ export default function App() {
 
               <Text style={styles.playlistTitle}>{activePlaylist.name}</Text>
 
+              <View style={styles.searchBox}>
+                <Ionicons name="search" size={18} color={COLORS.textDim} />
+                <TextInput
+                  style={styles.searchInput}
+                  placeholder="Поиск в плейлисте..."
+                  placeholderTextColor={COLORS.textDim}
+                  value={playlistSearchQuery}
+                  onChangeText={setPlaylistSearchQuery}
+                />
+                {playlistSearchQuery.length > 0 && (
+                  <TouchableOpacity onPress={() => setPlaylistSearchQuery('')}>
+                    <Ionicons name="close-circle" size={18} color={COLORS.textMuted} />
+                  </TouchableOpacity>
+                )}
+              </View>
+
               <FlatList
-                data={activePlaylistTracks}
+                data={filteredPlaylistTracks}
                 keyExtractor={(item) => item.id}
                 ListEmptyComponent={
                   <Text style={styles.empty}>
-                    В этом плейлисте пока пусто. Нажмите «+» рядом с треком во вкладке «Треки».
+                    {playlistSearchQuery.trim()
+                      ? 'В этом плейлисте ничего не найдено'
+                      : 'В этом плейлисте пока пусто. Нажмите «+» рядом с треком во вкладке «Треки».'}
                   </Text>
                 }
-                renderItem={({ item, index }) => (
-                  <View style={styles.rowCard}>
-                    <TouchableOpacity
-                      style={styles.rowMain}
-                      onPress={() => playFromQueue(index, activePlaylistTracks)}
-                    >
-                      <Ionicons name="musical-note" size={20} color={COLORS.accent} />
-                      <View style={{ marginLeft: 12, flex: 1 }}>
-                        <Text style={styles.rowTitle} numberOfLines={1}>
-                          {item.title}
-                        </Text>
-                        <Text style={styles.rowSub}>{formatTime(item.durationMs)}</Text>
-                      </View>
-                    </TouchableOpacity>
+                renderItem={({ item }) => {
+                  const realPlIndex = rawPlaylistTracks.findIndex((t) => t.id === item.id);
+                  return (
+                    <View style={styles.rowCard}>
+                      <TouchableOpacity
+                        style={styles.rowMain}
+                        onPress={() =>
+                          playFromQueue(realPlIndex >= 0 ? realPlIndex : 0, rawPlaylistTracks)
+                        }
+                      >
+                        <Ionicons name="musical-note" size={20} color={COLORS.accent} />
+                        <View style={{ marginLeft: 12, flex: 1 }}>
+                          <Text style={styles.rowTitle} numberOfLines={1}>
+                            {item.title}
+                          </Text>
+                          <Text style={styles.rowSub}>{formatTime(item.durationMs)}</Text>
+                        </View>
+                      </TouchableOpacity>
 
-                    <TouchableOpacity
-                      style={styles.removeBtn}
-                      onPress={() => toggleTrackInPlaylist(activePlaylist.id, item.id)}
-                    >
-                      <Ionicons name="trash-outline" size={18} color={COLORS.textMuted} />
-                    </TouchableOpacity>
-                  </View>
-                )}
+                      <TouchableOpacity
+                        style={styles.removeBtn}
+                        onPress={() => toggleTrackInPlaylist(activePlaylist.id, item.id)}
+                      >
+                        <Ionicons name="trash-outline" size={18} color={COLORS.textMuted} />
+                      </TouchableOpacity>
+                    </View>
+                  );
+                }}
               />
             </View>
           )}
@@ -657,7 +804,25 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    marginBottom: 12,
+  },
+  searchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
     marginBottom: 14,
+  },
+  searchInput: {
+    flex: 1,
+    color: COLORS.text,
+    fontSize: 14,
+    paddingVertical: 2,
   },
   chipBtn: {
     flexDirection: 'row',
@@ -874,3 +1039,4 @@ const styles = StyleSheet.create({
   tabText: { color: COLORS.textDim, fontSize: 12, marginTop: 4 },
   tabActive: { color: COLORS.accent, fontWeight: '600' },
 });
+                    
