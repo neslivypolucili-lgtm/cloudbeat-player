@@ -17,7 +17,6 @@ import * as MediaLibrary from 'expo-media-library';
 import Slider from '@react-native-community/slider';
 import { Ionicons } from '@expo/vector-icons';
 
-// Спокойная палитра по мотивам скриншота (без "ядерного" салата)
 const COLORS = {
   bg: '#0A0F0C',
   surface: '#121B15',
@@ -46,28 +45,24 @@ function formatTime(millis) {
 }
 
 export default function App() {
-  const [tab, setTab] = useState('player'); // 'player' | 'library' | 'playlists'
+  const [tab, setTab] = useState('player');
 
-  // Локальные треки
   const [tracks, setTracks] = useState([]);
   const [loadingTracks, setLoadingTracks] = useState(false);
   const [permissionDenied, setPermissionDenied] = useState(false);
 
-  // Плейлисты: [{ id, name, trackIds: [] }]
   const [playlists, setPlaylists] = useState([
     { id: 'pl_default', name: 'Избранное', trackIds: [] },
   ]);
   const [newPlaylistName, setNewPlaylistName] = useState('');
   const [activePlaylistId, setActivePlaylistId] = useState(null);
-  const [pickerTrack, setPickerTrack] = useState(null); // трек для добавления в плейлист
+  const [pickerTrack, setPickerTrack] = useState(null);
 
-  // Очередь воспроизведения
   const [queue, setQueue] = useState([]);
   const queueRef = useRef([]);
   const [currentIndex, setCurrentIndex] = useState(-1);
   const currentIndexRef = useRef(-1);
 
-  // Аудио и режимы Slowed / Speed Up
   const [sound, setSound] = useState(null);
   const soundRef = useRef(null);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -189,7 +184,6 @@ export default function App() {
         setSound(null);
       }
 
-      // shouldCorrectPitch: false — чтобы при изменении скорости менялась и тональность
       const { sound: newSound } = await Audio.Sound.createAsync(
         { uri: track.uri },
         {
@@ -286,7 +280,6 @@ export default function App() {
     }
   };
 
-  // Работа с плейлистами
   const createPlaylist = () => {
     const trimmed = newPlaylistName.trim();
     if (!trimmed) {
@@ -336,7 +329,6 @@ export default function App() {
     <SafeAreaView style={styles.container}>
       <StatusBar barStyle="light-content" backgroundColor={COLORS.bg} />
 
-      {/* ЭКРАН 1: ПЛЕЕР */}
       {tab === 'player' && (
         <View style={styles.screen}>
           <Text style={styles.header}>CloudBeat Player</Text>
@@ -384,7 +376,6 @@ export default function App() {
             </TouchableOpacity>
           </View>
 
-          {/* Режимы: 1x / Slowed / Speed Up */}
           <View style={styles.modeRow}>
             {MODES.map((m) => {
               const active = modeKey === m.key;
@@ -422,7 +413,6 @@ export default function App() {
         </View>
       )}
 
-      {/* ЭКРАН 2: ТРЕКИ */}
       {tab === 'library' && (
         <View style={styles.screen}>
           <View style={styles.topRow}>
@@ -485,7 +475,6 @@ export default function App() {
         </View>
       )}
 
-      {/* ЭКРАН 3: ПЛЕЙЛИСТЫ */}
       {tab === 'playlists' && (
         <View style={styles.screen}>
           <Text style={styles.header}>Плейлисты</Text>
@@ -584,3 +573,21 @@ export default function App() {
               />
             </View>
           )}
+        </View>
+      )}
+
+      <Modal
+        visible={!!pickerTrack}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPickerTrack(null)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle} numberOfLines={1}>
+              {pickerTrack ? pickerTrack.title : ''}
+            </Text>
+            <Text style={styles.modalSub}>Выберите плейлист:</Text>
+
+            {playlists.map((pl) => {
+              con
