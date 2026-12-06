@@ -10,12 +10,11 @@ import { Ionicons } from '@expo/vector-icons';
 
 WebBrowser.maybeCompleteAuthSession();
 
-// ВСТАВЬТЕ СЮДА СВОИ CLIENT ID
 const GOOGLE_CLIENT_ID = 'ВАШ_GOOGLE_CLIENT_ID.apps.googleusercontent.com';
 const YANDEX_CLIENT_ID = 'ВАШ_YANDEX_CLIENT_ID';
 
 export default function App() {
-  const [tab, setTab] = useState('player'); // player | library | sources
+  const [tab, setTab] = useState('player');
   const [googleToken, setGoogleToken] = useState(null);
   const [yandexToken, setYandexToken] = useState(null);
   const [tracks, setTracks] = useState([]);
@@ -24,21 +23,17 @@ export default function App() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [loading, setLoading] = useState(false);
 
-  // Настройка фонового воспроизведения
   useEffect(() => {
-    Audio.setAudioModeAsync({
-      allowsRecordingIOS: false,
-      staysActiveInBackground: true,
-      playsInSilentModeIOS: true,
-      shouldDuckAndroid: true,
-    });
-    return () => { if (sound) sound.unloadAsync(); };
+    return () => {
+      if (sound) {
+        sound.unloadAsync().catch(() => {});
+      }
+    };
   }, [sound]);
 
   const redirectUri = AuthSession.makeRedirectUri({ scheme: 'cloudbeat' });
 
-  // Авторизация Google Drive
-  const [googleReq, googleRes, promptGoogle] = AuthSession.useAuthRequest(
+  const [, googleRes, promptGoogle] = AuthSession.useAuthRequest(
     {
       clientId: GOOGLE_CLIENT_ID,
       scopes: ['https://www.googleapis.com/auth/drive.readonly'],
@@ -48,8 +43,7 @@ export default function App() {
     { authorizationEndpoint: 'https://accounts.google.com/o/oauth2/v2/auth' }
   );
 
-  // Авторизация Яндекс Диск
-  const [yandexReq, yandexRes, promptYandex] = AuthSession.useAuthRequest(
+  const [, yandexRes, promptYandex] = AuthSession.useAuthRequest(
     {
       clientId: YANDEX_CLIENT_ID,
       redirectUri,
@@ -59,7 +53,7 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (googleRes?.type === 'success') {
+    if (googleRes?.type === 'success' && googleRes.params?.access_token) {
       const token = googleRes.params.access_token;
       setGoogleToken(token);
       fetchGoogleTracks(token);
@@ -67,14 +61,13 @@ export default function App() {
   }, [googleRes]);
 
   useEffect(() => {
-    if (yandexRes?.type === 'success') {
+    if (yandexRes?.type === 'success' && yandexRes.params?.access_token) {
       const token = yandexRes.params.access_token;
       setYandexToken(token);
       fetchYandexTracks(token);
     }
   }, [yandexRes]);
 
-  // Загрузка аудиофайлов с Google Диска
   const fetchGoogleTracks = async (token) => {
     setLoading(true);
     try {
@@ -98,7 +91,6 @@ export default function App() {
     setLoading(false);
   };
 
-  // Загрузка аудиофайлов с Яндекс Диска
   const fetchYandexTracks = async (token) => {
     setLoading(true);
     try {
@@ -121,10 +113,18 @@ export default function App() {
     setLoading(false);
   };
 
-  // Запуск трека
   const playTrack = async (track) => {
     try {
-      if (sound) await sound.unloadAsync();
+      await Audio.setAudioModeAsync({
+        allowsRecordingIOS: false,
+        staysActiveInBackground: true,
+        playsInSilentModeIOS: true,
+        shouldDuckAndroid: true,
+      }).catch(() => {});
+
+      if (sound) {
+        await sound.unloadAsync().catch(() => {});
+      }
       setCurrentTrack(track);
       setTab('player');
 
@@ -135,7 +135,6 @@ export default function App() {
         uri = `https://www.googleapis.com/drive/v3/files/${track.rawId}?alt=media`;
         headers = { Authorization: `Bearer ${track.token}` };
       } else {
-        // Получаем прямую ссылку на скачивание от Яндекс Диска
         const linkRes = await fetch(
           `https://cloud-api.yandex.net/v1/disk/resources/download?path=${encodeURIComponent(track.path)}`,
           { headers: { Authorization: `OAuth ${track.token}` } }
@@ -157,12 +156,16 @@ export default function App() {
 
   const togglePlay = async () => {
     if (!sound) return;
-    if (isPlaying) {
-      await sound.pauseAsync();
-      setIsPlaying(false);
-    } else {
-      await sound.playAsync();
-      setIsPlaying(true);
+    try {
+      if (isPlaying) {
+        await sound.pauseAsync();
+        setIsPlaying(false);
+      } else {
+        await sound.playAsync();
+        setIsPlaying(true);
+      }
+    } catch (e) {
+      Alert.alert('Ошибка паузы/пуска', e.message);
     }
   };
 
@@ -170,7 +173,6 @@ export default function App() {
     <SafeAreaView style={styles.container}>
       <StatusBar barStyle="light-content" backgroundColor="#0B0E14" />
 
-      {/* ЭКРАН 1: ПЛЕЕР */}
       {tab === 'player' && (
         <View style={styles.screen}>
           <Text style={styles.header}>Сейчас играет</Text>
@@ -192,7 +194,6 @@ export default function App() {
         </View>
       )}
 
-      {/* ЭКРАН 2: БИБЛИОТЕКА */}
       {tab === 'library' && (
         <View style={styles.screen}>
           <Text style={styles.header}>Моя музыка ({tracks.length})</Text>
@@ -216,7 +217,6 @@ export default function App() {
         </View>
       )}
 
-      {/* ЭКРАН 3: ПОДКЛЮЧЕНИЕ ОБЛАКОВ */}
       {tab === 'sources' && (
         <View style={styles.screen}>
           <Text style={styles.header}>Облачные диски</Text>
@@ -239,7 +239,6 @@ export default function App() {
         </View>
       )}
 
-      {/* НИЖНЯЯ НАВИГАЦИЯ */}
       <View style={styles.tabBar}>
         <TouchableOpacity onPress={() => setTab('player')} style={styles.tabItem}>
           <Ionicons name="play-circle" size={24} color={tab === 'player' ? '#7C5CFF' : '#64748B'} />
@@ -292,4 +291,3 @@ const styles = StyleSheet.create({
   tabText: { color: '#64748B', fontSize: 12, marginTop: 4 },
   tabActive: { color: '#7C5CFF', fontWeight: '600' },
 });
-              
