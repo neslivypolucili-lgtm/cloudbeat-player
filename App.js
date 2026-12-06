@@ -20,28 +20,31 @@ import { Ionicons } from '@expo/vector-icons';
 let TrackPlayer = null;
 let TP_Capability = null;
 let TP_Event = null;
+let TP_State = null;
 try {
   const tp = require('react-native-track-player');
   TrackPlayer = tp.default || tp;
   TP_Capability = tp.Capability;
   TP_Event = tp.Event;
+  TP_State = tp.State;
 } catch (e) {
   TrackPlayer = null;
 }
 
 const COLORS = {
-  bg: '#0A0F0C',
-  surface: '#121B15',
-  surfaceAlt: '#17221B',
-  surfaceCard: '#101813',
-  border: '#223328',
+  bg: '#060A08',
+  surface: '#0E1612',
+  surfaceAlt: '#122119',
+  surfaceCard: '#0B120E',
+  border: '#1B2B22',
   accent: '#6ED385',
-  accentSoft: 'rgba(110, 211, 133, 0.16)',
-  accentGlow: 'rgba(110, 211, 133, 0.28)',
-  accentText: '#08130B',
+  accentBright: '#7CE494',
+  accentSoft: 'rgba(110, 211, 133, 0.14)',
+  accentGlow: 'rgba(110, 211, 133, 0.36)',
+  accentText: '#07140A',
   text: '#EDF5EF',
   textMuted: '#8FA396',
-  textDim: '#5E7265',
+  textDim: '#5A6E61',
 };
 
 const MODES = [
@@ -129,48 +132,91 @@ export default function App() {
   }, [currentIndex]);
 
   const ensureNotificationSetup = async () => {
-    if (!TrackPlayer || notifReadyRef.current) return;
-    await TrackPlayer.setupPlayer();
-    if (TP_Capability) {
-      await TrackPlayer.updateOptions({
-        capabilities: [
-          TP_Capability.Play,
-          TP_Capability.Pause,
-          TP_Capability.SkipToNext,
-          TP_Capability.SkipToPrevious,
-          TP_Capability.SeekTo,
-        ],
-        compactCapabilities: [
-          TP_Capability.Play,
-          TP_Capability.Pause,
-          TP_Capability.SkipToNext,
-        ],
+    if (!TrackPlayer) return false;
+    if (notifReadyRef.current) return true;
+    try {
+      await TrackPlayer.setupPlayer({
+        autoHandleInterruptions: false,
       });
+      if (TP_Capability) {
+        await TrackPlayer.updateOptions({
+          capabilities: [
+            TP_Capability.Play,
+            TP_Capability.Pause,
+            TP_Capability.SkipToNext,
+            TP_Capability.SkipToPrevious,
+            TP_Capability.SeekTo,
+          ],
+          compactCapabilities: [
+            TP_Capability.Play,
+            TP_Capability.Pause,
+            TP_Capability.SkipToNext,
+          ],
+          notificationCapabilities: [
+            TP_Capability.Play,
+            TP_Capability.Pause,
+            TP_Capability.SkipToNext,
+            TP_Capability.SkipToPrevious,
+          ],
+        });
+      }
+      notifReadyRef.current = true;
+      return true;
+    } catch (e) {
+      if (String(e?.message || '').includes('already been initialized')) {
+        notifReadyRef.current = true;
+        return true;
+      }
+      return false;
     }
-    notifReadyRef.current = true;
+  };
+
+  const setNotifPlaybackState = async (playing) => {
+    if (!TrackPlayer || !TP_State) return;
+    try {
+      await TrackPlayer.setPlaybackState({
+        state: playing ? TP_State.Playing : TP_State.Paused,
+      });
+    } catch (e) {
+      try {
+        if (playing) {
+          await TrackPlayer.play().catch(() => {});
+        } else {
+          await TrackPlayer.pause().catch(() => {});
+        }
+      } catch (_) {}
+    }
   };
 
   const syncNotificationTrack = async (track, playing) => {
     if (!TrackPlayer || !track) return;
     try {
-      await ensureNotificationSetup();
+      const ok = await ensureNotificationSetup();
+      if (!ok) return;
       if (lastNotifTrackIdRef.current !== track.id) {
-        await TrackPlayer.reset();
+        await TrackPlayer.reset().catch(() => {});
         await TrackPlayer.add({
           id: track.id,
           url: track.uri,
           title: track.title,
           artist: 'CloudBeat Player',
-        });
+          duration: track.durationMs ? track.durationMs / 1000 : undefined,
+        }).catch(() => {});
         lastNotifTrackIdRef.current = track.id;
       }
-      if (playing) {
-        await TrackPlayer.play().catch(() => {});
-      } else {
-        await TrackPlayer.pause().catch(() => {});
-      }
+      await setNotifPlaybackState(playing);
     } catch (e) {}
   };
+
+  useEffect(() => {
+    Audio.setAudioModeAsync({
+      allowsRecordingIOS: false,
+      staysActiveInBackground: true,
+      playsInSilentModeIOS: true,
+      shouldDuckAndroid: true,
+    }).catch(() => {});
+    ensureNotificationSetup().catch(() => {});
+  }, []);
 
   const pausePlayback = async () => {
     try {
@@ -179,9 +225,7 @@ export default function App() {
       }
       setIsPlaying(false);
       isPlayingRef.current = false;
-      if (TrackPlayer) {
-        await TrackPlayer.pause().catch(() => {});
-      }
+      await setNotifPlaybackState(false);
     } catch (e) {}
   };
 
@@ -205,9 +249,7 @@ export default function App() {
       await soundRef.current.setRateAsync(activeMode.rate, false);
       setIsPlaying(true);
       isPlayingRef.current = true;
-      if (TrackPlayer) {
-        await TrackPlayer.play().catch(() => {});
-      }
+      await setNotifPlaybackState(true);
     } catch (e) {
       Alert.alert('Ошибка воспроизведения', e.message);
     }
@@ -271,6 +313,9 @@ export default function App() {
         resumePlayback();
       }),
       TrackPlayer.addEventListener(TP_Event.RemotePause, () => {
+        pausePlayback();
+      }),
+      TrackPlayer.addEventListener(TP_Event.RemoteStop, () => {
         pausePlayback();
       }),
       TrackPlayer.addEventListener(TP_Event.RemoteNext, () => {
@@ -545,25 +590,31 @@ export default function App() {
       {tab === 'player' && (
         <View style={styles.screen}>
           <View style={styles.topRow}>
-            <Text style={styles.header}>CloudBeat Player</Text>
+            <Text style={styles.header}>
+              CloudBeat <Text style={styles.headerAccent}>Player</Text>
+            </Text>
             <TouchableOpacity style={styles.iconCircleBtn} onPress={() => setTab('library')}>
-              <Ionicons name="search" size={19} color={COLORS.accent} />
+              <Ionicons name="search" size={18} color={COLORS.accent} />
             </TouchableOpacity>
           </View>
 
           <View style={styles.playerCard}>
-            <View style={styles.coverBox}>
-              <Ionicons name="musical-notes" size={72} color={COLORS.accent} />
+            <View style={styles.coverGlowWrap}>
+              <View style={styles.coverBox}>
+                <Ionicons name="musical-notes" size={74} color={COLORS.accent} />
+              </View>
             </View>
 
-            <Text style={styles.trackTitle} numberOfLines={1}>
-              {currentTrack ? currentTrack.title : 'Выберите трек или плейлист'}
-            </Text>
-            <Text style={styles.trackSub}>
-              {currentTrack
-                ? `${currentMode.label} (${currentMode.rate}x) • ${currentMode.hint}`
-                : 'Фоновый режим активен'}
-            </Text>
+            <View style={styles.metaCenter}>
+              <Text style={styles.trackTitle} numberOfLines={1}>
+                {currentTrack ? currentTrack.title : 'Выберите трек или плейлист'}
+              </Text>
+              <Text style={styles.trackSub} numberOfLines={1}>
+                {currentTrack
+                  ? `${currentMode.label} (${currentMode.rate}x) • ${currentMode.hint}`
+                  : 'Фоновый режим активен'}
+              </Text>
+            </View>
 
             <View style={styles.modeRow}>
               {MODES.map((m) => {
@@ -589,8 +640,8 @@ export default function App() {
                 maximumValue={duration > 0 ? duration : 1}
                 value={Math.min(position, duration > 0 ? duration : 1)}
                 minimumTrackTintColor={COLORS.accent}
-                maximumTrackTintColor={COLORS.border}
-                thumbTintColor={COLORS.accent}
+                maximumTrackTintColor="#1E3025"
+                thumbTintColor={COLORS.accentBright}
                 onSlidingStart={() => setIsSeeking(true)}
                 onValueChange={(val) => setPosition(val)}
                 onSlidingComplete={handleSeekComplete}
@@ -608,19 +659,19 @@ export default function App() {
               >
                 <Ionicons
                   name="shuffle"
-                  size={18}
+                  size={17}
                   color={isShuffle ? COLORS.accentText : COLORS.textMuted}
                 />
               </TouchableOpacity>
 
               <TouchableOpacity style={styles.seekBtn} onPress={() => seekBySeconds(-10)}>
-                <Ionicons name="play-back" size={16} color={COLORS.text} />
+                <Ionicons name="play-back" size={14} color={COLORS.textMuted} />
                 <Text style={styles.seekText}>-10с</Text>
               </TouchableOpacity>
 
               <TouchableOpacity style={styles.seekBtn} onPress={() => seekBySeconds(10)}>
                 <Text style={styles.seekText}>+10с</Text>
-                <Ionicons name="play-forward" size={16} color={COLORS.text} />
+                <Ionicons name="play-forward" size={14} color={COLORS.textMuted} />
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -629,7 +680,7 @@ export default function App() {
               >
                 <Ionicons
                   name="repeat"
-                  size={18}
+                  size={17}
                   color={isRepeat ? COLORS.accentText : COLORS.textMuted}
                 />
               </TouchableOpacity>
@@ -637,19 +688,21 @@ export default function App() {
 
             <View style={styles.controls}>
               <TouchableOpacity style={styles.navBtn} onPress={playPrevTrack}>
-                <Ionicons name="play-skip-back" size={24} color={COLORS.text} />
+                <Ionicons name="play-skip-back" size={22} color={COLORS.text} />
               </TouchableOpacity>
 
-              <TouchableOpacity style={styles.playBtn} onPress={togglePlay}>
-                <Ionicons
-                  name={isPlaying ? 'pause' : 'play'}
-                  size={30}
-                  color={COLORS.accentText}
-                />
+              <TouchableOpacity style={styles.playBtnGlow} onPress={togglePlay}>
+                <View style={styles.playBtn}>
+                  <Ionicons
+                    name={isPlaying ? 'pause' : 'play'}
+                    size={28}
+                    color={COLORS.accentText}
+                  />
+                </View>
               </TouchableOpacity>
 
               <TouchableOpacity style={styles.navBtn} onPress={playNextTrack}>
-                <Ionicons name="play-skip-forward" size={24} color={COLORS.text} />
+                <Ionicons name="play-skip-forward" size={22} color={COLORS.text} />
               </TouchableOpacity>
             </View>
           </View>
@@ -660,19 +713,21 @@ export default function App() {
         <View style={styles.screen}>
           <View style={styles.topRow}>
             <Text style={styles.header}>
-              Треки ({searchQuery.trim() ? `${filteredTracks.length}/${tracks.length}` : tracks.length})
+              {searchQuery.trim()
+                ? `Треки (${filteredTracks.length}/${tracks.length})`
+                : `Треки (${tracks.length})`}
             </Text>
             <TouchableOpacity style={styles.chipBtn} onPress={loadLocalTracks}>
-              <Ionicons name="refresh" size={18} color={COLORS.text} />
+              <Ionicons name="refresh" size={16} color={COLORS.textMuted} />
               <Text style={styles.chipText}>Обновить</Text>
             </TouchableOpacity>
           </View>
 
           <View style={styles.searchBox}>
-            <Ionicons name="search" size={18} color={COLORS.textDim} />
+            <Ionicons name="search" size={17} color={COLORS.textMuted} />
             <TextInput
               style={styles.searchInput}
-              placeholder="Поиск трека..."
+              placeholder="Поиск по трекам..."
               placeholderTextColor={COLORS.textDim}
               selectionColor="rgba(110, 211, 133, 0.35)"
               underlineColorAndroid="transparent"
@@ -696,7 +751,7 @@ export default function App() {
               data={filteredTracks}
               keyExtractor={(item) => item.id}
               keyboardShouldPersistTaps="handled"
-              contentContainerStyle={{ paddingBottom: currentTrack ? 76 : 16 }}
+              contentContainerStyle={{ paddingBottom: currentTrack ? 86 : 16 }}
               ListEmptyComponent={
                 <Text style={styles.empty}>
                   {permissionDenied
@@ -717,11 +772,14 @@ export default function App() {
                     >
                       <Ionicons
                         name={isCurrent && isPlaying ? 'volume-high' : 'musical-note'}
-                        size={22}
-                        color={COLORS.accent}
+                        size={20}
+                        color={isCurrent ? COLORS.accentBright : COLORS.accent}
                       />
                       <View style={{ marginLeft: 12, flex: 1 }}>
-                        <Text style={styles.rowTitle} numberOfLines={1}>
+                        <Text
+                          style={[styles.rowTitle, isCurrent && styles.rowTitleActive]}
+                          numberOfLines={1}
+                        >
                           {item.title}
                         </Text>
                         <Text style={styles.rowSub}>
@@ -731,10 +789,10 @@ export default function App() {
                     </TouchableOpacity>
 
                     <TouchableOpacity
-                      style={styles.addPlBtn}
+                      style={styles.moreBtn}
                       onPress={() => setPickerTrack(item)}
                     >
-                      <Ionicons name="add" size={20} color={COLORS.accent} />
+                      <Ionicons name="ellipsis-vertical" size={18} color={COLORS.textMuted} />
                     </TouchableOpacity>
                   </View>
                 );
@@ -746,7 +804,9 @@ export default function App() {
 
       {tab === 'playlists' && (
         <View style={styles.screen}>
-          <Text style={styles.header}>Плейлисты</Text>
+          <View style={styles.topRow}>
+            <Text style={styles.header}>Плейлисты</Text>
+          </View>
 
           <View style={styles.createBox}>
             <TextInput
@@ -769,7 +829,7 @@ export default function App() {
               data={playlists}
               keyExtractor={(item) => item.id}
               keyboardShouldPersistTaps="handled"
-              contentContainerStyle={{ paddingBottom: currentTrack ? 76 : 16 }}
+              contentContainerStyle={{ paddingBottom: currentTrack ? 86 : 16 }}
               renderItem={({ item }) => (
                 <View style={styles.rowCard}>
                   <TouchableOpacity
@@ -779,7 +839,9 @@ export default function App() {
                       setActivePlaylistId(item.id);
                     }}
                   >
-                    <Ionicons name="albums-outline" size={22} color={COLORS.accent} />
+                    <View style={styles.plIconBox}>
+                      <Ionicons name="folder-open" size={18} color={COLORS.accent} />
+                    </View>
                     <View style={{ marginLeft: 12, flex: 1 }}>
                       <Text style={styles.rowTitle}>{item.name}</Text>
                       <Text style={styles.rowSub}>Треков: {item.trackIds.length}</Text>
@@ -790,14 +852,14 @@ export default function App() {
                     style={styles.shuffleSmallBtn}
                     onPress={() => playPlaylist(item, true)}
                   >
-                    <Ionicons name="shuffle" size={18} color={COLORS.accent} />
+                    <Ionicons name="shuffle" size={16} color={COLORS.textMuted} />
                   </TouchableOpacity>
 
                   <TouchableOpacity
                     style={styles.playSmallBtn}
                     onPress={() => playPlaylist(item, false)}
                   >
-                    <Ionicons name="play" size={18} color={COLORS.accentText} />
+                    <Ionicons name="play" size={16} color={COLORS.accentText} />
                   </TouchableOpacity>
                 </View>
               )}
@@ -812,7 +874,7 @@ export default function App() {
                     setActivePlaylistId(null);
                   }}
                 >
-                  <Ionicons name="arrow-back" size={18} color={COLORS.text} />
+                  <Ionicons name="arrow-back" size={16} color={COLORS.text} />
                   <Text style={styles.chipText}>Все плейлисты</Text>
                 </TouchableOpacity>
 
@@ -821,14 +883,14 @@ export default function App() {
                     style={styles.shuffleSmallBtn}
                     onPress={() => playPlaylist(activePlaylist, true)}
                   >
-                    <Ionicons name="shuffle" size={18} color={COLORS.accent} />
+                    <Ionicons name="shuffle" size={16} color={COLORS.textMuted} />
                   </TouchableOpacity>
 
                   <TouchableOpacity
                     style={styles.playSmallBtn}
                     onPress={() => playPlaylist(activePlaylist, false)}
                   >
-                    <Ionicons name="play" size={18} color={COLORS.accentText} />
+                    <Ionicons name="play" size={16} color={COLORS.accentText} />
                   </TouchableOpacity>
                 </View>
               </View>
@@ -836,7 +898,7 @@ export default function App() {
               <Text style={styles.playlistTitle}>{activePlaylist.name}</Text>
 
               <View style={styles.searchBox}>
-                <Ionicons name="search" size={18} color={COLORS.textDim} />
+                <Ionicons name="search" size={17} color={COLORS.textMuted} />
                 <TextInput
                   style={styles.searchInput}
                   placeholder="Поиск в плейлисте..."
@@ -858,12 +920,12 @@ export default function App() {
                 data={filteredPlaylistTracks}
                 keyExtractor={(item) => item.id}
                 keyboardShouldPersistTaps="handled"
-                contentContainerStyle={{ paddingBottom: currentTrack ? 76 : 16 }}
+                contentContainerStyle={{ paddingBottom: currentTrack ? 86 : 16 }}
                 ListEmptyComponent={
                   <Text style={styles.empty}>
                     {playlistSearchQuery.trim()
                       ? 'В этом плейлисте ничего не найдено'
-                      : 'В этом плейлисте пока пусто. Нажмите «+» рядом с треком во вкладке «Треки».'}
+                      : 'В этом плейлисте пока пусто. Откройте меню трека во вкладке «Треки», чтобы добавить.'}
                   </Text>
                 }
                 renderItem={({ item }) => {
@@ -906,28 +968,35 @@ export default function App() {
       )}
 
       {tab !== 'player' && currentTrack && (
-        <TouchableOpacity
-          style={styles.miniPlayer}
-          activeOpacity={0.9}
-          onPress={() => setTab('player')}
-        >
-          <View style={styles.miniIcon}>
-            <Ionicons name="musical-notes" size={18} color={COLORS.accent} />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.miniTitle} numberOfLines={1}>
-              {currentTrack.title}
-            </Text>
-            <Text style={styles.miniSub}>
-              {currentMode.label} • {formatTime(position)}
-            </Text>
-          </View>
+        <View style={styles.miniPlayer}>
+          <TouchableOpacity
+            style={styles.miniChevronBtn}
+            onPress={() => setTab('player')}
+          >
+            <Ionicons name="chevron-up" size={18} color={COLORS.textMuted} />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.miniMain}
+            activeOpacity={0.85}
+            onPress={() => setTab('player')}
+          >
+            <View style={styles.miniIcon}>
+              <Ionicons name="musical-notes" size={17} color={COLORS.accent} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.miniTitle} numberOfLines={1}>
+                {currentTrack.title}
+              </Text>
+              <Text style={styles.miniSub}>
+                {currentMode.label} • {formatTime(position)}
+              </Text>
+            </View>
+          </TouchableOpacity>
+
           <TouchableOpacity
             style={styles.miniPlayBtn}
-            onPress={(e) => {
-              e.stopPropagation();
-              togglePlay();
-            }}
+            onPress={togglePlay}
           >
             <Ionicons
               name={isPlaying ? 'pause' : 'play'}
@@ -935,16 +1004,14 @@ export default function App() {
               color={COLORS.accentText}
             />
           </TouchableOpacity>
+
           <TouchableOpacity
             style={styles.miniNextBtn}
-            onPress={(e) => {
-              e.stopPropagation();
-              playNextTrack();
-            }}
+            onPress={playNextTrack}
           >
             <Ionicons name="play-skip-forward" size={18} color={COLORS.text} />
           </TouchableOpacity>
-        </TouchableOpacity>
+        </View>
       )}
 
       <Modal
@@ -958,7 +1025,7 @@ export default function App() {
             <Text style={styles.modalTitle} numberOfLines={1}>
               {pickerTrack ? pickerTrack.title : ''}
             </Text>
-            <Text style={styles.modalSub}>Выберите плейлист:</Text>
+            <Text style={styles.modalSub}>Добавить в плейлист:</Text>
 
             {playlists.map((pl) => {
               const inside = pickerTrack ? pl.trackIds.includes(pickerTrack.id) : false;
@@ -990,31 +1057,34 @@ export default function App() {
       <View style={styles.tabBar}>
         <TouchableOpacity onPress={() => setTab('player')} style={styles.tabItem}>
           <Ionicons
-            name="play-circle"
-            size={24}
+            name="play-circle-outline"
+            size={22}
             color={tab === 'player' ? COLORS.accent : COLORS.textDim}
           />
           <Text style={[styles.tabText, tab === 'player' && styles.tabActive]}>Плеер</Text>
+          {tab === 'player' && <View style={styles.tabDot} />}
         </TouchableOpacity>
 
         <TouchableOpacity onPress={() => setTab('library')} style={styles.tabItem}>
           <Ionicons
             name="list"
-            size={24}
+            size={22}
             color={tab === 'library' ? COLORS.accent : COLORS.textDim}
           />
           <Text style={[styles.tabText, tab === 'library' && styles.tabActive]}>Треки</Text>
+          {tab === 'library' && <View style={styles.tabDot} />}
         </TouchableOpacity>
 
         <TouchableOpacity onPress={() => setTab('playlists')} style={styles.tabItem}>
           <Ionicons
-            name="albums"
-            size={24}
+            name="albums-outline"
+            size={22}
             color={tab === 'playlists' ? COLORS.accent : COLORS.textDim}
           />
           <Text style={[styles.tabText, tab === 'playlists' && styles.tabActive]}>
             Плейлисты
           </Text>
+          {tab === 'playlists' && <View style={styles.tabDot} />}
         </TouchableOpacity>
       </View>
     </SafeAreaView>
@@ -1023,13 +1093,14 @@ export default function App() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
-  screen: { flex: 1, paddingHorizontal: 18, paddingTop: 16, backgroundColor: COLORS.bg },
-  header: { color: COLORS.text, fontSize: 21, fontWeight: '700' },
+  screen: { flex: 1, paddingHorizontal: 18, paddingTop: 14, backgroundColor: COLORS.bg },
+  header: { color: COLORS.text, fontSize: 22, fontWeight: '700' },
+  headerAccent: { color: COLORS.accent, fontWeight: '700' },
   topRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 12,
+    marginBottom: 14,
   },
   iconCircleBtn: {
     width: 38,
@@ -1044,73 +1115,99 @@ const styles = StyleSheet.create({
   playerCard: {
     flex: 1,
     backgroundColor: COLORS.surfaceCard,
-    borderRadius: 26,
+    borderRadius: 28,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 18,
-    marginBottom: 12,
+    borderColor: '#192A20',
+    paddingHorizontal: 18,
+    paddingVertical: 20,
+    marginBottom: 10,
     justifyContent: 'space-between',
+  },
+  coverGlowWrap: {
+    alignSelf: 'center',
+    borderRadius: 34,
+    padding: 4,
+    backgroundColor: 'rgba(110, 211, 133, 0.08)',
+    borderWidth: 1,
+    borderColor: COLORS.accentGlow,
+  },
+  coverBox: {
+    width: 172,
+    height: 172,
+    borderRadius: 30,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: '#233A2C',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  metaCenter: {
+    alignItems: 'center',
+    marginTop: 6,
+  },
+  trackTitle: {
+    color: COLORS.text,
+    fontSize: 21,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  trackSub: {
+    color: COLORS.textMuted,
+    fontSize: 12.5,
+    textAlign: 'center',
+    marginTop: 5,
   },
   searchBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
     backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    marginBottom: 12,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    marginBottom: 14,
   },
   searchInput: {
     flex: 1,
     color: COLORS.text,
     backgroundColor: COLORS.surface,
     fontSize: 14,
-    paddingVertical: 2,
+    paddingVertical: 1,
   },
   chipBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     backgroundColor: COLORS.surface,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 14,
     borderWidth: 1,
     borderColor: COLORS.border,
   },
   chipText: { color: COLORS.text, fontSize: 13, fontWeight: '600' },
-  coverBox: {
-    width: 164,
-    height: 164,
-    borderRadius: 28,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1.5,
-    borderColor: COLORS.accentGlow,
-    alignSelf: 'center',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginTop: 6,
+  sliderBox: { marginTop: 4 },
+  slider: { width: '100%', height: 30 },
+  timeRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingHorizontal: 2,
+    marginTop: -2,
   },
-  trackTitle: { color: COLORS.text, fontSize: 19, fontWeight: '700', textAlign: 'center', marginTop: 10 },
-  trackSub: { color: COLORS.accent, fontSize: 12.5, textAlign: 'center', marginTop: 4 },
-  sliderBox: { marginTop: 8 },
-  slider: { width: '100%', height: 32 },
-  timeRow: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 4 },
   timeText: { color: COLORS.textMuted, fontSize: 12 },
   seekRow: {
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
     gap: 10,
-    marginTop: 6,
+    marginTop: 4,
   },
   miniToggleBtn: {
-    width: 38,
+    width: 40,
     height: 36,
-    borderRadius: 11,
+    borderRadius: 12,
     backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
@@ -1124,11 +1221,11 @@ const styles = StyleSheet.create({
   seekBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 6,
     backgroundColor: COLORS.surface,
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     paddingVertical: 8,
-    borderRadius: 11,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: COLORS.border,
   },
@@ -1136,13 +1233,13 @@ const styles = StyleSheet.create({
   modeRow: {
     flexDirection: 'row',
     justifyContent: 'center',
-    gap: 8,
-    marginTop: 12,
+    gap: 10,
+    marginTop: 6,
   },
   modeBtn: {
-    paddingHorizontal: 16,
+    paddingHorizontal: 18,
     paddingVertical: 8,
-    borderRadius: 14,
+    borderRadius: 16,
     backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
@@ -1158,23 +1255,30 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     gap: 24,
-    marginTop: 10,
-    marginBottom: 4,
+    marginTop: 8,
   },
   navBtn: {
-    width: 50,
-    height: 50,
-    borderRadius: 25,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
     justifyContent: 'center',
     alignItems: 'center',
   },
+  playBtnGlow: {
+    width: 74,
+    height: 74,
+    borderRadius: 37,
+    backgroundColor: 'rgba(110, 211, 133, 0.16)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   playBtn: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
+    width: 62,
+    height: 62,
+    borderRadius: 31,
     backgroundColor: COLORS.accent,
     justifyContent: 'center',
     alignItems: 'center',
@@ -1183,26 +1287,28 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: COLORS.surface,
-    borderRadius: 14,
+    borderRadius: 16,
     borderWidth: 1,
     borderColor: COLORS.border,
     marginBottom: 10,
-    paddingRight: 10,
+    paddingRight: 8,
     gap: 6,
   },
   rowCardActive: {
-    borderColor: COLORS.accent,
+    borderColor: 'rgba(110, 211, 133, 0.55)',
     backgroundColor: COLORS.surfaceAlt,
   },
   rowMain: {
     flexDirection: 'row',
     alignItems: 'center',
     flex: 1,
-    padding: 13,
+    paddingVertical: 14,
+    paddingLeft: 14,
   },
   rowTitle: { color: COLORS.text, fontSize: 15, fontWeight: '600' },
+  rowTitleActive: { color: COLORS.text },
   rowSub: { color: COLORS.textMuted, fontSize: 12, marginTop: 2 },
-  addPlBtn: {
+  plIconBox: {
     width: 36,
     height: 36,
     borderRadius: 10,
@@ -1210,11 +1316,17 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
+  moreBtn: {
+    width: 34,
+    height: 36,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   shuffleSmallBtn: {
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: COLORS.surfaceAlt,
+    backgroundColor: COLORS.surfaceCard,
     borderWidth: 1,
     borderColor: COLORS.border,
     justifyContent: 'center',
@@ -1234,24 +1346,23 @@ const styles = StyleSheet.create({
   createBox: {
     flexDirection: 'row',
     gap: 10,
-    marginTop: 12,
-    marginBottom: 14,
+    marginBottom: 16,
   },
   input: {
     flex: 1,
     backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
-    borderRadius: 12,
+    borderRadius: 14,
     paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingVertical: 11,
     color: COLORS.text,
     fontSize: 14,
   },
   createBtn: {
     backgroundColor: COLORS.accent,
-    borderRadius: 12,
-    paddingHorizontal: 16,
+    borderRadius: 14,
+    paddingHorizontal: 18,
     justifyContent: 'center',
   },
   createBtnText: { color: COLORS.accentText, fontWeight: '700', fontSize: 14 },
@@ -1271,30 +1382,43 @@ const styles = StyleSheet.create({
   miniPlayer: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 6,
     marginHorizontal: 14,
     marginBottom: 8,
-    paddingHorizontal: 12,
+    paddingLeft: 6,
+    paddingRight: 10,
     paddingVertical: 8,
-    borderRadius: 16,
-    backgroundColor: COLORS.surfaceAlt,
+    borderRadius: 18,
+    backgroundColor: '#0E1712',
     borderWidth: 1,
-    borderColor: COLORS.border,
+    borderColor: '#1E3126',
+  },
+  miniChevronBtn: {
+    width: 26,
+    height: 34,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  miniMain: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    gap: 10,
   },
   miniIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
+    width: 36,
+    height: 36,
+    borderRadius: 11,
     backgroundColor: COLORS.accentSoft,
     justifyContent: 'center',
     alignItems: 'center',
   },
   miniTitle: { color: COLORS.text, fontSize: 13.5, fontWeight: '600' },
-  miniSub: { color: COLORS.accent, fontSize: 11.5 },
+  miniSub: { color: COLORS.textMuted, fontSize: 11.5, marginTop: 1 },
   miniPlayBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     backgroundColor: COLORS.accent,
     justifyContent: 'center',
     alignItems: 'center',
@@ -1307,13 +1431,13 @@ const styles = StyleSheet.create({
   },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.7)',
+    backgroundColor: 'rgba(0,0,0,0.72)',
     justifyContent: 'center',
     padding: 20,
   },
   modalCard: {
     backgroundColor: COLORS.surface,
-    borderRadius: 18,
+    borderRadius: 20,
     borderWidth: 1,
     borderColor: COLORS.border,
     padding: 18,
@@ -1334,18 +1458,26 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.surfaceAlt,
     paddingHorizontal: 16,
     paddingVertical: 9,
-    borderRadius: 10,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: COLORS.border,
   },
   tabBar: {
     flexDirection: 'row',
     borderTopWidth: 1,
-    borderTopColor: COLORS.border,
-    backgroundColor: '#0D1410',
-    paddingVertical: 10,
+    borderTopColor: '#16241C',
+    backgroundColor: '#070C09',
+    paddingTop: 10,
+    paddingBottom: 8,
   },
   tabItem: { flex: 1, alignItems: 'center' },
-  tabText: { color: COLORS.textDim, fontSize: 12, marginTop: 4 },
+  tabText: { color: COLORS.textDim, fontSize: 11.5, marginTop: 3 },
   tabActive: { color: COLORS.accent, fontWeight: '600' },
+  tabDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+    backgroundColor: COLORS.accent,
+    marginTop: 3,
+  },
 });
