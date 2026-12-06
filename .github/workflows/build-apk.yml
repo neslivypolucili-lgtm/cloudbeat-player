@@ -19,7 +19,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: npm
 
       - name: Install dependencies
         run: npm install --legacy-peer-deps
@@ -29,3 +28,4 @@ jobs:
 
       - name: Build Android APK
         run: npx --yes eas-cli@latest build --platform android --profile preview --non-interactive --no-wait
+        
