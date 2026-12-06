@@ -3,15 +3,17 @@ import {
   StyleSheet, Text, View, TouchableOpacity, SafeAreaView, StatusBar, Alert
 } from 'react-native';
 import { Audio } from 'expo-av';
+import * as DocumentPicker from 'expo-document-picker';
 import { Ionicons } from '@expo/vector-icons';
 
 const SPEEDS = [1, 1.25, 1.5, 2];
-const DEMO_AUDIO_URL = 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3';
 
 export default function App() {
   const [sound, setSound] = useState(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
+  const [trackName, setTrackName] = useState('Файл не выбран');
+  const [trackUri, setTrackUri] = useState(null);
 
   useEffect(() => {
     return () => {
@@ -21,22 +23,57 @@ export default function App() {
     };
   }, [sound]);
 
+  const loadAndPlayUri = async (uri, nextSpeed = speed) => {
+    await Audio.setAudioModeAsync({
+      allowsRecordingIOS: false,
+      staysActiveInBackground: false,
+      playsInSilentModeIOS: true,
+      shouldDuckAndroid: true,
+    }).catch(() => {});
+
+    if (sound) {
+      await sound.unloadAsync().catch(() => {});
+      setSound(null);
+    }
+
+    const { sound: newSound } = await Audio.Sound.createAsync(
+      { uri },
+      { shouldPlay: true, rate: nextSpeed, shouldCorrectPitch: true }
+    );
+    setSound(newSound);
+    setIsPlaying(true);
+  };
+
+  const handlePickFile = async () => {
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: 'audio/*',
+        copyToCacheDirectory: true,
+        multiple: false,
+      });
+
+      if (result.canceled || !result.assets || result.assets.length === 0) {
+        return;
+      }
+
+      const file = result.assets[0];
+      const cleanName = (file.name || 'Аудиофайл').replace(/\.[^/.]+$/, '');
+      setTrackName(cleanName);
+      setTrackUri(file.uri);
+      await loadAndPlayUri(file.uri, speed);
+    } catch (e) {
+      Alert.alert('Ошибка выбора файла', e.message);
+    }
+  };
+
   const handlePlayPause = async () => {
     try {
       if (!sound) {
-        await Audio.setAudioModeAsync({
-          allowsRecordingIOS: false,
-          staysActiveInBackground: false,
-          playsInSilentModeIOS: true,
-          shouldDuckAndroid: true,
-        }).catch(() => {});
-
-        const { sound: newSound } = await Audio.Sound.createAsync(
-          { uri: DEMO_AUDIO_URL },
-          { shouldPlay: true, rate: speed, shouldCorrectPitch: true }
-        );
-        setSound(newSound);
-        setIsPlaying(true);
+        if (!trackUri) {
+          await handlePickFile();
+          return;
+        }
+        await loadAndPlayUri(trackUri, speed);
         return;
       }
 
@@ -74,8 +111,13 @@ export default function App() {
           <Ionicons name="musical-notes" size={84} color="#7C5CFF" />
         </View>
 
-        <Text style={styles.trackTitle} numberOfLines={1}>Тестовый трек (Demo)</Text>
+        <Text style={styles.trackTitle} numberOfLines={1}>{trackName}</Text>
         <Text style={styles.trackSource}>Скорость: {speed}x</Text>
+
+        <TouchableOpacity style={styles.pickBtn} onPress={handlePickFile}>
+          <Ionicons name="folder-open-outline" size={20} color="#F8FAFC" />
+          <Text style={styles.pickText}>Выбрать трек с телефона</Text>
+        </TouchableOpacity>
 
         <View style={styles.speedRow}>
           {SPEEDS.map((item) => {
@@ -109,13 +151,19 @@ const styles = StyleSheet.create({
   screen: { flex: 1, padding: 20, justifyContent: 'center' },
   header: { color: '#F8FAFC', fontSize: 22, fontWeight: '700', textAlign: 'center' },
   coverBox: {
-    width: 220, height: 220, borderRadius: 28, backgroundColor: '#151A24',
-    alignSelf: 'center', justifyContent: 'center', alignItems: 'center', marginVertical: 24,
+    width: 210, height: 210, borderRadius: 28, backgroundColor: '#151A24',
+    alignSelf: 'center', justifyContent: 'center', alignItems: 'center', marginVertical: 20,
   },
   trackTitle: { color: '#F8FAFC', fontSize: 20, fontWeight: '700', textAlign: 'center' },
   trackSource: { color: '#94A3B8', fontSize: 14, textAlign: 'center', marginTop: 6 },
+  pickBtn: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
+    alignSelf: 'center', marginTop: 18, paddingHorizontal: 18, paddingVertical: 12,
+    borderRadius: 14, backgroundColor: '#151A24', borderWidth: 1, borderColor: '#283248',
+  },
+  pickText: { color: '#F8FAFC', fontSize: 15, fontWeight: '600' },
   speedRow: {
-    flexDirection: 'row', justifyContent: 'center', gap: 10, marginTop: 24,
+    flexDirection: 'row', justifyContent: 'center', gap: 10, marginTop: 20,
   },
   speedBtn: {
     paddingHorizontal: 14, paddingVertical: 8, borderRadius: 12,
@@ -126,7 +174,7 @@ const styles = StyleSheet.create({
   },
   speedText: { color: '#94A3B8', fontSize: 14, fontWeight: '600' },
   speedTextActive: { color: '#FFFFFF' },
-  controls: { flexDirection: 'row', justifyContent: 'center', marginTop: 28 },
+  controls: { flexDirection: 'row', justifyContent: 'center', marginTop: 26 },
   playBtn: {
     width: 72, height: 72, borderRadius: 36, backgroundColor: '#7C5CFF',
     justifyContent: 'center', alignItems: 'center',
