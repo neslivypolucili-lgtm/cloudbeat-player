@@ -11,6 +11,7 @@ import {
   Alert,
   TextInput,
   Modal,
+  Image,
 } from 'react-native';
 import { Audio } from 'expo-av';
 import * as MediaLibrary from 'expo-media-library';
@@ -80,6 +81,7 @@ export default function App() {
   const [sound, setSound] = useState(null);
   const soundRef = useRef(null);
   const [isPlaying, setIsPlaying] = useState(false);
+  const isPlayingRef = useRef(false);
   const [modeKey, setModeKey] = useState('normal');
   const modeKeyRef = useRef('normal');
   const [notifReady, setNotifReady] = useState(false);
@@ -95,6 +97,10 @@ export default function App() {
   }, [modeKey]);
 
   useEffect(() => {
+    isPlayingRef.current = isPlaying;
+  }, [isPlaying]);
+
+  useEffect(() => {
     soundRef.current = sound;
   }, [sound]);
 
@@ -106,7 +112,7 @@ export default function App() {
     currentIndexRef.current = currentIndex;
   }, [currentIndex]);
 
-  const syncNotification = async (track, playing) => {
+  const syncNotificationMeta = async (track, playing) => {
     if (!TrackPlayer || !track) return;
     try {
       if (!notifReady) {
@@ -136,24 +142,89 @@ export default function App() {
         title: track.title,
         artist: 'CloudBeat Player',
       });
-      if (playing) {
-        await TrackPlayer.play();
-      } else {
-        await TrackPlayer.pause();
+      // Держим TrackPlayer на паузе, чтобы он не дублировал звук expo-av и не сбивал rate
+      await TrackPlayer.pause().catch(() => {});
+    } catch (e) {}
+  };
+
+  const pausePlayback = async () => {
+    try {
+      if (soundRef.current) {
+        await soundRef.current.pauseAsync();
       }
+      setIsPlaying(false);
+      isPlayingRef.current = false;
+    } catch (e) {}
+  };
+
+  const resumePlayback = async () => {
+    const activeMode = MODES.find((m) => m.key === modeKeyRef.current) || MODES[0];
+    try {
+      if (!soundRef.current) {
+        if (queueRef.current.length > 0) {
+          await playFromQueue(
+            currentIndexRef.current >= 0 ? currentIndexRef.current : 0,
+            queueRef.current
+          );
+        } else if (tracks.length > 0) {
+          await playFromQueue(0, tracks);
+        }
+        return;
+      }
+      await soundRef.current.setRateAsync(activeMode.rate, false);
+      await soundRef.current.playAsync();
+      await soundRef.current.setRateAsync(activeMode.rate, false);
+      setIsPlaying(true);
+      isPlayingRef.current = true;
     } catch (e) {
-      // Игнорируем ошибку уведомления, чтобы не мешать основному звуку
+      Alert.alert('Ошибка воспроизведения', e.message);
     }
+  };
+
+  const togglePlay = async () => {
+    if (!soundRef.current) {
+      if (queueRef.current.length > 0) {
+        await playFromQueue(
+          currentIndexRef.current >= 0 ? currentIndexRef.current : 0,
+          queueRef.current
+        );
+      } else if (tracks.length > 0) {
+        await playFromQueue(0, tracks);
+      } else {
+        setTab('library');
+      }
+      return;
+    }
+
+    if (isPlayingRef.current) {
+      await pausePlayback();
+    } else {
+      await resumePlayback();
+    }
+  };
+
+  const playNextTrack = () => {
+    const q = queueRef.current;
+    if (!q || q.length === 0) return;
+    const nextIdx = currentIndexRef.current + 1 < q.length ? currentIndexRef.current + 1 : 0;
+    playFromQueue(nextIdx, q);
+  };
+
+  const playPrevTrack = () => {
+    const q = queueRef.current;
+    if (!q || q.length === 0) return;
+    const prevIdx = currentIndexRef.current - 1 >= 0 ? currentIndexRef.current - 1 : q.length - 1;
+    playFromQueue(prevIdx, q);
   };
 
   useEffect(() => {
     if (!TrackPlayer || !TP_Event) return;
     const subs = [
       TrackPlayer.addEventListener(TP_Event.RemotePlay, () => {
-        togglePlay();
+        resumePlayback();
       }),
       TrackPlayer.addEventListener(TP_Event.RemotePause, () => {
-        togglePlay();
+        pausePlayback();
       }),
       TrackPlayer.addEventListener(TP_Event.RemoteNext, () => {
         playNextTrack();
@@ -230,6 +301,7 @@ export default function App() {
   const onPlaybackStatusUpdate = (status) => {
     if (!status.isLoaded) return;
     setIsPlaying(status.isPlaying);
+    isPlayingRef.current = status.isPlaying;
     setDuration(status.durationMillis || 0);
     if (!isSeeking) {
       setPosition(status.positionMillis || 0);
@@ -279,52 +351,12 @@ export default function App() {
       );
 
       setSound(newSound);
+      soundRef.current = newSound;
       setIsPlaying(true);
-      syncNotification(track, true);
+      isPlayingRef.current = true;
+      syncNotificationMeta(track, true);
     } catch (e) {
       Alert.alert('Ошибка воспроизведения', e.message);
-    }
-  };
-
-  const playNextTrack = () => {
-    const q = queueRef.current;
-    if (!q || q.length === 0) return;
-    const nextIdx = currentIndexRef.current + 1 < q.length ? currentIndexRef.current + 1 : 0;
-    playFromQueue(nextIdx, q);
-  };
-
-  const playPrevTrack = () => {
-    const q = queueRef.current;
-    if (!q || q.length === 0) return;
-    const prevIdx = currentIndexRef.current - 1 >= 0 ? currentIndexRef.current - 1 : q.length - 1;
-    playFromQueue(prevIdx, q);
-  };
-
-  const togglePlay = async () => {
-    if (!soundRef.current) {
-      if (queueRef.current.length > 0) {
-        await playFromQueue(currentIndexRef.current >= 0 ? currentIndexRef.current : 0, queueRef.current);
-      } else if (tracks.length > 0) {
-        await playFromQueue(0, tracks);
-      } else {
-        setTab('library');
-      }
-      return;
-    }
-
-    try {
-      if (isPlaying) {
-        await soundRef.current.pauseAsync();
-        setIsPlaying(false);
-        if (TrackPlayer) TrackPlayer.pause().catch(() => {});
-      } else {
-        await soundRef.current.setRateAsync(currentMode.rate, false);
-        await soundRef.current.playAsync();
-        setIsPlaying(true);
-        if (TrackPlayer) TrackPlayer.play().catch(() => {});
-      }
-    } catch (e) {
-      Alert.alert('Ошибка паузы/пуска', e.message);
     }
   };
 
@@ -527,6 +559,9 @@ export default function App() {
               style={styles.searchInput}
               placeholder="Поиск трека..."
               placeholderTextColor={COLORS.textDim}
+              selectionColor="rgba(110, 211, 133, 0.35)"
+              underlineColorAndroid="transparent"
+              autoCorrect={false}
               value={searchQuery}
               onChangeText={setSearchQuery}
             />
@@ -545,6 +580,7 @@ export default function App() {
             <FlatList
               data={filteredTracks}
               keyExtractor={(item) => item.id}
+              keyboardShouldPersistTaps="handled"
               ListEmptyComponent={
                 <Text style={styles.empty}>
                   {permissionDenied
@@ -601,6 +637,9 @@ export default function App() {
               style={styles.input}
               placeholder="Название плейлиста..."
               placeholderTextColor={COLORS.textDim}
+              selectionColor="rgba(110, 211, 133, 0.35)"
+              underlineColorAndroid="transparent"
+              autoCorrect={false}
               value={newPlaylistName}
               onChangeText={setNewPlaylistName}
             />
@@ -613,6 +652,7 @@ export default function App() {
             <FlatList
               data={playlists}
               keyExtractor={(item) => item.id}
+              keyboardShouldPersistTaps="handled"
               renderItem={({ item }) => (
                 <View style={styles.rowCard}>
                   <TouchableOpacity
@@ -668,6 +708,9 @@ export default function App() {
                   style={styles.searchInput}
                   placeholder="Поиск в плейлисте..."
                   placeholderTextColor={COLORS.textDim}
+                  selectionColor="rgba(110, 211, 133, 0.35)"
+                  underlineColorAndroid="transparent"
+                  autoCorrect={false}
                   value={playlistSearchQuery}
                   onChangeText={setPlaylistSearchQuery}
                 />
@@ -681,6 +724,7 @@ export default function App() {
               <FlatList
                 data={filteredPlaylistTracks}
                 keyExtractor={(item) => item.id}
+                keyboardShouldPersistTaps="handled"
                 ListEmptyComponent={
                   <Text style={styles.empty}>
                     {playlistSearchQuery.trim()
@@ -798,7 +842,7 @@ export default function App() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
-  screen: { flex: 1, padding: 20 },
+  screen: { flex: 1, padding: 20, backgroundColor: COLORS.bg },
   header: { color: COLORS.text, fontSize: 22, fontWeight: '700' },
   topRow: {
     flexDirection: 'row',
@@ -821,6 +865,7 @@ const styles = StyleSheet.create({
   searchInput: {
     flex: 1,
     color: COLORS.text,
+    backgroundColor: COLORS.surface,
     fontSize: 14,
     paddingVertical: 2,
   },
@@ -1039,4 +1084,4 @@ const styles = StyleSheet.create({
   tabText: { color: COLORS.textDim, fontSize: 12, marginTop: 4 },
   tabActive: { color: COLORS.accent, fontWeight: '600' },
 });
-                    
+                           
