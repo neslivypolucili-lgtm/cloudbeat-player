@@ -5,8 +5,17 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
+    "icon": "./assets/icon.png",
+    "splash": {
+      "resizeMode": "contain",
+      "backgroundColor": "#0A0F0C"
+    },
     "android": {
       "package": "com.neslivys.cloudbeatplayer",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/icon.png",
+        "backgroundColor": "#0A0F0C"
+      },
       "permissions": [
         "READ_MEDIA_AUDIO",
         "READ_EXTERNAL_STORAGE",
