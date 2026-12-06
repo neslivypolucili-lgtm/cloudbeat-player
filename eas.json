@@ -5,13 +5,12 @@
   "build": {
     "preview": {
       "android": {
-        "buildType": "apk",
-        "gradleCommand": ":app:assembleRelease -PkotlinVersion=1.9.25"
+        "buildType": "apk"
       }
     },
     "production": {
       "android": {
-        "gradleCommand": ":app:bundleRelease -PkotlinVersion=1.9.25"
+        "buildType": "app-bundle"
       }
     }
   },
