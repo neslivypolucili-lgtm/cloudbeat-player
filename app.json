@@ -1,17 +1,12 @@
 {
   "expo": {
-    "name": "CloudBeat",
+    "name": "CloudBeat Player",
     "slug": "cloudbeat-player",
     "version": "1.0.0",
     "orientation": "portrait",
-    "scheme": "cloudbeat",
     "userInterfaceStyle": "dark",
     "android": {
-      "package": "com.cloudbeat.player",
-      "permissions": ["INTERNET", "FOREGROUND_SERVICE"]
-    },
-    "plugins": [
-      "expo-web-browser"
-    ]
+      "package": "com.neslivy.cloudbeatplayer"
+    }
   }
 }
