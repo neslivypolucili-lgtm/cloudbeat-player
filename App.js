@@ -22,6 +22,8 @@ import { Audio } from 'expo-av';
 import * as MediaLibrary from 'expo-media-library';
 import Slider from '@react-native-community/slider';
 import { Ionicons } from '@expo/vector-icons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as FileSystem from 'expo-file-system';
 
 let TrackPlayer = null;
 let TP_Capability = null;
@@ -37,35 +39,9 @@ try {
   TrackPlayer = null;
 }
 
-let AsyncStorage = null;
-try {
-  const asMod = require('@react-native-async-storage/async-storage');
-  AsyncStorage = asMod.default || asMod;
-} catch (e) {
-  AsyncStorage = null;
-}
-
-let FileSystemLegacy = null;
-try {
-  FileSystemLegacy = require('expo-file-system/legacy');
-} catch (e) {
-  try {
-    FileSystemLegacy = require('expo-file-system');
-  } catch (e2) {
-    FileSystemLegacy = null;
-  }
-}
-
-let FileSystemModern = null;
-try {
-  FileSystemModern = require('expo-file-system');
-} catch (e) {
-  FileSystemModern = null;
-}
-
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
-const STORAGE_KEY = '@cloudbeat_state_v2';
-const STATE_FILENAME = 'cloudbeat_state_v2.json';
+const STORAGE_KEY = '@cloudbeat_state_v3';
+const STATE_FILENAME = 'cloudbeat_state_v3.json';
 
 const PALETTES = [
   {
@@ -168,50 +144,21 @@ function formatTime(millis) {
   return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
 }
 
-function getLegacyDocDir() {
-  if (FileSystemLegacy && typeof FileSystemLegacy.documentDirectory === 'string') {
-    return FileSystemLegacy.documentDirectory;
-  }
-  if (FileSystemLegacy && typeof FileSystemLegacy.cacheDirectory === 'string') {
-    return FileSystemLegacy.cacheDirectory;
-  }
-  return null;
-}
-
 async function readPersistedState() {
   try {
-    if (AsyncStorage && typeof AsyncStorage.getItem === 'function') {
-      const raw = await AsyncStorage.getItem(STORAGE_KEY);
-      if (raw) return JSON.parse(raw);
-    }
+    const raw = await AsyncStorage.getItem(STORAGE_KEY);
+    if (raw) return JSON.parse(raw);
   } catch (e) {}
 
   try {
-    const dir = getLegacyDocDir();
-    if (dir && FileSystemLegacy && typeof FileSystemLegacy.readAsStringAsync === 'function') {
+    const dir = FileSystem.documentDirectory || FileSystem.cacheDirectory;
+    if (dir) {
       const path = dir + STATE_FILENAME;
-      const info = await FileSystemLegacy.getInfoAsync(path);
+      const info = await FileSystem.getInfoAsync(path);
       if (info && info.exists) {
-        const raw = await FileSystemLegacy.readAsStringAsync(path);
+        const raw = await FileSystem.readAsStringAsync(path);
         if (raw) return JSON.parse(raw);
       }
-    }
-  } catch (e) {}
-
-  try {
-    if (FileSystemModern && FileSystemModern.File && FileSystemModern.Paths) {
-      const file = new FileSystemModern.File(FileSystemModern.Paths.document, STATE_FILENAME);
-      if (file.exists) {
-        const raw = await file.text();
-        if (raw) return JSON.parse(raw);
-      }
-    }
-  } catch (e) {}
-
-  try {
-    if (typeof globalThis !== 'undefined' && globalThis.localStorage) {
-      const raw = globalThis.localStorage.getItem(STORAGE_KEY);
-      if (raw) return JSON.parse(raw);
     }
   } catch (e) {}
 
@@ -220,34 +167,14 @@ async function readPersistedState() {
 
 async function writePersistedState(payload) {
   const serialized = JSON.stringify(payload);
-
   try {
-    if (AsyncStorage && typeof AsyncStorage.setItem === 'function') {
-      await AsyncStorage.setItem(STORAGE_KEY, serialized);
-    }
+    await AsyncStorage.setItem(STORAGE_KEY, serialized);
   } catch (e) {}
 
   try {
-    const dir = getLegacyDocDir();
-    if (dir && FileSystemLegacy && typeof FileSystemLegacy.writeAsStringAsync === 'function') {
-      const path = dir + STATE_FILENAME;
-      await FileSystemLegacy.writeAsStringAsync(path, serialized);
-    }
-  } catch (e) {}
-
-  try {
-    if (FileSystemModern && FileSystemModern.File && FileSystemModern.Paths) {
-      const file = new FileSystemModern.File(FileSystemModern.Paths.document, STATE_FILENAME);
-      if (!file.exists) {
-        file.create();
-      }
-      file.write(serialized);
-    }
-  } catch (e) {}
-
-  try {
-    if (typeof globalThis !== 'undefined' && globalThis.localStorage) {
-      globalThis.localStorage.setItem(STORAGE_KEY, serialized);
+    const dir = FileSystem.documentDirectory || FileSystem.cacheDirectory;
+    if (dir) {
+      await FileSystem.writeAsStringAsync(dir + STATE_FILENAME, serialized);
     }
   } catch (e) {}
 }
