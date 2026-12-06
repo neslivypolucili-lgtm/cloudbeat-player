@@ -389,6 +389,7 @@ export default function App() {
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'background' || nextState === 'inactive') {
         persistCurrentSnapshot({ positionMs: positionRef.current });
+        syncNotificationSession(currentTrackRef.current, isPlayingRef.current, false).catch(() => {});
       }
     });
     return () => {
@@ -424,6 +425,16 @@ export default function App() {
     setSleepModalVisible(false);
   };
 
+  const setArtworkForTrack = (trackId, uri) => {
+    if (!trackId || !uri) return;
+    setArtworkMap((prev) => {
+      if (prev[trackId] === uri) return prev;
+      const next = { ...prev, [trackId]: uri };
+      artworkMapRef.current = next;
+      return next;
+    });
+  };
+
   const fetchTrackArtwork = async (track) => {
     if (!track || !track.id) return;
     if (artworkFetchedRef.current.has(track.id)) return;
@@ -436,11 +447,20 @@ export default function App() {
         info?.albumArt ||
         (info?.localUri && /\.(jpg|jpeg|png|webp)$/i.test(info.localUri) ? info.localUri : null);
       if (candidate) {
-        setArtworkMap((prev) => {
-          const next = { ...prev, [track.id]: candidate };
-          artworkMapRef.current = next;
-          return next;
-        });
+        setArtworkForTrack(track.id, candidate);
+        return;
+      }
+
+      const cleanTitle = (track.title || '').replace(/_/g, ' ').trim();
+      if (cleanTitle.length >= 2) {
+        const res = await fetch(
+          `https://itunes.apple.com/search?term=${encodeURIComponent(cleanTitle)}&media=music&entity=song&limit=1`
+        );
+        const data = await res.json();
+        const art = data?.results?.[0]?.artworkUrl100;
+        if (art) {
+          setArtworkForTrack(track.id, art.replace('100x100bb', '600x600bb'));
+        }
       }
     } catch (e) {}
   };
@@ -733,7 +753,7 @@ export default function App() {
       }));
 
       setTracks(list);
-      list.slice(0, 35).forEach((t) => fetchTrackArtwork(t));
+      list.slice(0, 20).forEach((t) => fetchTrackArtwork(t));
 
       const snap = savedSnapshot || savedRestoreRef.current;
       if (snap && (snap.lastTrackId || snap.lastTrackTitle) && list.length > 0) {
