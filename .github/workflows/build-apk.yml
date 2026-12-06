@@ -18,6 +18,9 @@ jobs:
       - name: Install dependencies
         run: npm install --legacy-peer-deps
 
+      - name: Fix Expo package versions
+        run: npx expo install --fix
+
       - name: Init EAS project
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
