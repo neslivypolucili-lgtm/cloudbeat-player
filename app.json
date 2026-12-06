@@ -2,12 +2,28 @@
   "expo": {
     "name": "CloudBeat Player",
     "slug": "cloudbeat-player",
-    "owner": "neslivys-team",
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "android": {
-      "package": "com.neslivy.cloudbeatplayer"
-    }
+      "package": "com.neslivys.cloudbeatplayer",
+      "permissions": [
+        "READ_MEDIA_AUDIO",
+        "READ_EXTERNAL_STORAGE",
+        "WAKE_LOCK",
+        "FOREGROUND_SERVICE",
+        "FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Разрешите доступ к медиатеке для поиска аудиофайлов.",
+          "savePhotosPermission": false,
+          "isAccessMediaLocationEnabled": false
+        }
+      ]
+    ]
   }
 }
