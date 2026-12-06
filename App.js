@@ -412,7 +412,6 @@ export default function App() {
           </View>
         </View>
       )}
-
       {tab === 'library' && (
         <View style={styles.screen}>
           <View style={styles.topRow}>
@@ -590,4 +589,288 @@ export default function App() {
             <Text style={styles.modalSub}>Выберите плейлист:</Text>
 
             {playlists.map((pl) => {
-              con
+              const inside = pickerTrack ? pl.trackIds.includes(pickerTrack.id) : false;
+              return (
+                <TouchableOpacity
+                  key={pl.id}
+                  style={styles.modalOption}
+                  onPress={() => {
+                    if (pickerTrack) toggleTrackInPlaylist(pl.id, pickerTrack.id);
+                  }}
+                >
+                  <Text style={styles.rowTitle}>{pl.name}</Text>
+                  <Ionicons
+                    name={inside ? 'checkmark-circle' : 'add-circle-outline'}
+                    size={22}
+                    color={inside ? COLORS.accent : COLORS.textMuted}
+                  />
+                </TouchableOpacity>
+              );
+            })}
+
+            <TouchableOpacity style={styles.closeModalBtn} onPress={() => setPickerTrack(null)}>
+              <Text style={styles.chipText}>Готово</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      <View style={styles.tabBar}>
+        <TouchableOpacity onPress={() => setTab('player')} style={styles.tabItem}>
+          <Ionicons
+            name="play-circle"
+            size={24}
+            color={tab === 'player' ? COLORS.accent : COLORS.textDim}
+          />
+          <Text style={[styles.tabText, tab === 'player' && styles.tabActive]}>Плеер</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity onPress={() => setTab('library')} style={styles.tabItem}>
+          <Ionicons
+            name="list"
+            size={24}
+            color={tab === 'library' ? COLORS.accent : COLORS.textDim}
+          />
+          <Text style={[styles.tabText, tab === 'library' && styles.tabActive]}>Треки</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity onPress={() => setTab('playlists')} style={styles.tabItem}>
+          <Ionicons
+            name="albums"
+            size={24}
+            color={tab === 'playlists' ? COLORS.accent : COLORS.textDim}
+          />
+          <Text style={[styles.tabText, tab === 'playlists' && styles.tabActive]}>
+            Плейлисты
+          </Text>
+        </TouchableOpacity>
+      </View>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: COLORS.bg },
+  screen: { flex: 1, padding: 20 },
+  header: { color: COLORS.text, fontSize: 22, fontWeight: '700' },
+  topRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 14,
+  },
+  chipBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: COLORS.surface,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  chipText: { color: COLORS.text, fontSize: 13, fontWeight: '600' },
+  coverBox: {
+    width: 176,
+    height: 176,
+    borderRadius: 26,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    alignSelf: 'center',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginVertical: 14,
+  },
+  trackTitle: { color: COLORS.text, fontSize: 19, fontWeight: '700', textAlign: 'center' },
+  trackSub: { color: COLORS.textMuted, fontSize: 13, textAlign: 'center', marginTop: 4 },
+  sliderBox: { marginTop: 14 },
+  slider: { width: '100%', height: 34 },
+  timeRow: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 4 },
+  timeText: { color: COLORS.textMuted, fontSize: 12 },
+  seekRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 16,
+    marginTop: 8,
+  },
+  seekBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: COLORS.surface,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  seekText: { color: COLORS.text, fontSize: 13, fontWeight: '600' },
+  modeRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 10,
+    marginTop: 18,
+  },
+  modeBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 12,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  modeBtnActive: {
+    backgroundColor: COLORS.accent,
+    borderColor: COLORS.accent,
+  },
+  modeText: { color: COLORS.textMuted, fontSize: 13, fontWeight: '600' },
+  modeTextActive: { color: COLORS.accentText, fontWeight: '700' },
+  controls: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 24,
+    marginTop: 22,
+  },
+  navBtn: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  playBtn: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    backgroundColor: COLORS.accent,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  rowCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.surface,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    marginBottom: 10,
+    paddingRight: 10,
+  },
+  rowCardActive: {
+    borderColor: COLORS.accent,
+    backgroundColor: COLORS.surfaceAlt,
+  },
+  rowMain: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    padding: 14,
+  },
+  rowTitle: { color: COLORS.text, fontSize: 15, fontWeight: '600' },
+  rowSub: { color: COLORS.textMuted, fontSize: 12, marginTop: 2 },
+  addPlBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: COLORS.accentSoft,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  playSmallBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: COLORS.accent,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  removeBtn: {
+    padding: 8,
+  },
+  createBox: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 14,
+    marginBottom: 16,
+  },
+  input: {
+    flex: 1,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    color: COLORS.text,
+    fontSize: 14,
+  },
+  createBtn: {
+    backgroundColor: COLORS.accent,
+    borderRadius: 12,
+    paddingHorizontal: 16,
+    justifyContent: 'center',
+  },
+  createBtnText: { color: COLORS.accentText, fontWeight: '700', fontSize: 14 },
+  subHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  playlistTitle: {
+    color: COLORS.text,
+    fontSize: 18,
+    fontWeight: '700',
+    marginBottom: 12,
+  },
+  empty: { color: COLORS.textDim, textAlign: 'center', marginTop: 32, lineHeight: 20 },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.7)',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  modalCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    padding: 18,
+  },
+  modalTitle: { color: COLORS.text, fontSize: 17, fontWeight: '700' },
+  modalSub: { color: COLORS.textMuted, fontSize: 13, marginTop: 4, marginBottom: 14 },
+  modalOption: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
+  },
+  closeModalBtn: {
+    marginTop: 16,
+    alignSelf: 'flex-end',
+    backgroundColor: COLORS.surfaceAlt,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  tabBar: {
+    flexDirection: 'row',
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+    backgroundColor: '#0D1410',
+    paddingVertical: 10,
+  },
+  tabItem: { flex: 1, alignItems: 'center' },
+  tabText: { color: COLORS.textDim, fontSize: 12, marginTop: 4 },
+  tabActive: { color: COLORS.accent, fontWeight: '600' },
+});
