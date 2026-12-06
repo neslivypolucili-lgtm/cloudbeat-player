@@ -368,7 +368,8 @@ export default function App() {
       }
     }
   };
-    const playFromQueue = async (index, customQueue = null, openPlayerTab = false) => {
+
+  const playFromQueue = async (index, customQueue = null, openPlayerTab = false) => {
     const targetQueue = customQueue || queueRef.current;
     if (!targetQueue || index < 0 || index >= targetQueue.length) return;
 
@@ -653,7 +654,9 @@ export default function App() {
             </View>
           </View>
         </View>
-      )}      {tab === 'library' && (
+      )}
+
+      {tab === 'library' && (
         <View style={styles.screen}>
           <View style={styles.topRow}>
             <Text style={styles.header}>
@@ -1241,5 +1244,108 @@ const styles = StyleSheet.create({
     borderColor: COLORS.border,
     borderRadius: 12,
     paddingHorizontal: 14,
- 
-                  
+    paddingVertical: 10,
+    color: COLORS.text,
+    fontSize: 14,
+  },
+  createBtn: {
+    backgroundColor: COLORS.accent,
+    borderRadius: 12,
+    paddingHorizontal: 16,
+    justifyContent: 'center',
+  },
+  createBtnText: { color: COLORS.accentText, fontWeight: '700', fontSize: 14 },
+  subHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  playlistTitle: {
+    color: COLORS.text,
+    fontSize: 18,
+    fontWeight: '700',
+    marginBottom: 10,
+  },
+  empty: { color: COLORS.textDim, textAlign: 'center', marginTop: 32, lineHeight: 20 },
+  miniPlayer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginHorizontal: 14,
+    marginBottom: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 16,
+    backgroundColor: COLORS.surfaceAlt,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  miniIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: COLORS.accentSoft,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  miniTitle: { color: COLORS.text, fontSize: 13.5, fontWeight: '600' },
+  miniSub: { color: COLORS.accent, fontSize: 11.5 },
+  miniPlayBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: COLORS.accent,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  miniNextBtn: {
+    width: 32,
+    height: 34,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.7)',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  modalCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    padding: 18,
+  },
+  modalTitle: { color: COLORS.text, fontSize: 17, fontWeight: '700' },
+  modalSub: { color: COLORS.textMuted, fontSize: 13, marginTop: 4, marginBottom: 14 },
+  modalOption: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
+  },
+  closeModalBtn: {
+    marginTop: 16,
+    alignSelf: 'flex-end',
+    backgroundColor: COLORS.surfaceAlt,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  tabBar: {
+    flexDirection: 'row',
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+    backgroundColor: '#0D1410',
+    paddingVertical: 10,
+  },
+  tabItem: { flex: 1, alignItems: 'center' },
+  tabText: { color: COLORS.textDim, fontSize: 12, marginTop: 4 },
+  tabActive: { color: COLORS.accent, fontWeight: '600' },
+});
