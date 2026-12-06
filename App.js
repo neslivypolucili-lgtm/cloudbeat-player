@@ -191,7 +191,6 @@ export default function App() {
 
   const [tracks, setTracks] = useState([]);
   const [artworkMap, setArtworkMap] = useState({});
-  const artworkMapRef = useRef({});
   const artworkFetchedRef = useRef(new Set());
   const [loadingTracks, setLoadingTracks] = useState(false);
   const [permissionDenied, setPermissionDenied] = useState(false);
@@ -230,7 +229,6 @@ export default function App() {
   const [sleepModalVisible, setSleepModalVisible] = useState(false);
 
   const notifReadyRef = useRef(false);
-  const lastLoadedNotifTrackIdRef = useRef(null);
   const currentTrackRef = useRef(null);
   const savedRestoreRef = useRef(null);
   const hydratedRef = useRef(false);
@@ -319,10 +317,6 @@ export default function App() {
   }, [paletteKey]);
 
   useEffect(() => {
-    artworkMapRef.current = artworkMap;
-  }, [artworkMap]);
-
-  useEffect(() => {
     playlistsRef.current = playlists;
   }, [playlists]);
 
@@ -389,7 +383,6 @@ export default function App() {
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'background' || nextState === 'inactive') {
         persistCurrentSnapshot({ positionMs: positionRef.current });
-        syncNotificationSession(currentTrackRef.current, isPlayingRef.current, false).catch(() => {});
       }
     });
     return () => {
@@ -425,16 +418,6 @@ export default function App() {
     setSleepModalVisible(false);
   };
 
-  const setArtworkForTrack = (trackId, uri) => {
-    if (!trackId || !uri) return;
-    setArtworkMap((prev) => {
-      if (prev[trackId] === uri) return prev;
-      const next = { ...prev, [trackId]: uri };
-      artworkMapRef.current = next;
-      return next;
-    });
-  };
-
   const fetchTrackArtwork = async (track) => {
     if (!track || !track.id) return;
     if (artworkFetchedRef.current.has(track.id)) return;
@@ -444,23 +427,9 @@ export default function App() {
       const candidate =
         info?.artworkUri ||
         info?.thumbnailUri ||
-        info?.albumArt ||
         (info?.localUri && /\.(jpg|jpeg|png|webp)$/i.test(info.localUri) ? info.localUri : null);
       if (candidate) {
-        setArtworkForTrack(track.id, candidate);
-        return;
-      }
-
-      const cleanTitle = (track.title || '').replace(/_/g, ' ').trim();
-      if (cleanTitle.length >= 2) {
-        const res = await fetch(
-          `https://itunes.apple.com/search?term=${encodeURIComponent(cleanTitle)}&media=music&entity=song&limit=1`
-        );
-        const data = await res.json();
-        const art = data?.results?.[0]?.artworkUrl100;
-        if (art) {
-          setArtworkForTrack(track.id, art.replace('100x100bb', '600x600bb'));
-        }
+        setArtworkMap((prev) => ({ ...prev, [track.id]: candidate }));
       }
     } catch (e) {}
   };
@@ -505,38 +474,23 @@ export default function App() {
     }
   };
 
-  const syncNotificationSession = async (track, playing, forceReloadTrack = false) => {
+  const syncNotificationSession = async (track, playing) => {
     if (!TrackPlayer) return;
     try {
       const ok = await ensureNotificationSetup();
       if (!ok) return;
       const activeTrack = track || currentTrackRef.current;
-      const activeMode = MODES.find((m) => m.key === modeKeyRef.current) || MODES[0];
-
-      if (activeTrack) {
-        const art = artworkMapRef.current[activeTrack.id];
-        if (
-          (forceReloadTrack || lastLoadedNotifTrackIdRef.current !== activeTrack.id) &&
-          typeof TrackPlayer.load === 'function'
-        ) {
-          await TrackPlayer.load({
-            id: activeTrack.id,
-            url: activeTrack.uri,
-            title: activeTrack.title,
-            artist: `CloudBeat • ${activeMode.label}`,
-            artwork: art || undefined,
-            duration: activeTrack.durationMs ? activeTrack.durationMs / 1000 : 1,
-          }).catch(() => {});
-          lastLoadedNotifTrackIdRef.current = activeTrack.id;
-        } else if (typeof TrackPlayer.updateMetadataForTrack === 'function') {
-          await TrackPlayer.updateMetadataForTrack(0, {
-            title: activeTrack.title,
-            artist: `CloudBeat • ${activeMode.label}`,
-            artwork: art || undefined,
-          }).catch(() => {});
-        }
+      if (activeTrack && typeof TrackPlayer.load === 'function') {
+        const art = artworkMap[activeTrack.id];
+        await TrackPlayer.load({
+          id: activeTrack.id,
+          url: activeTrack.uri,
+          title: activeTrack.title,
+          artist: `CloudBeat • ${currentMode.label}`,
+          artwork: art || undefined,
+          duration: activeTrack.durationMs ? activeTrack.durationMs / 1000 : undefined,
+        }).catch(() => {});
       }
-
       if (TP_State && typeof TrackPlayer.setPlaybackState === 'function') {
         await TrackPlayer.setPlaybackState({
           state: playing ? TP_State.Playing : TP_State.Paused,
@@ -558,7 +512,7 @@ export default function App() {
       setIsPlaying(false);
       isPlayingRef.current = false;
       persistCurrentSnapshot({ positionMs: positionRef.current });
-      await syncNotificationSession(currentTrackRef.current, false, false);
+      await syncNotificationSession(currentTrackRef.current, false);
     } catch (e) {}
   };
 
@@ -579,7 +533,7 @@ export default function App() {
       await soundRef.current.setRateAsync(activeMode.rate, false);
       setIsPlaying(true);
       isPlayingRef.current = true;
-      await syncNotificationSession(currentTrackRef.current, true, false);
+      await syncNotificationSession(currentTrackRef.current, true);
     } catch (e) {
       Alert.alert('Ошибка воспроизведения', e.message);
     }
@@ -753,7 +707,7 @@ export default function App() {
       }));
 
       setTracks(list);
-      list.slice(0, 20).forEach((t) => fetchTrackArtwork(t));
+      list.slice(0, 25).forEach((t) => fetchTrackArtwork(t));
 
       const snap = savedSnapshot || savedRestoreRef.current;
       if (snap && (snap.lastTrackId || snap.lastTrackTitle) && list.length > 0) {
@@ -787,8 +741,7 @@ export default function App() {
           setPosition(savedPos);
           positionRef.current = savedPos;
           setDuration(restoredTrack.durationMs || 0);
-          await fetchTrackArtwork(restoredTrack);
-          await syncNotificationSession(restoredTrack, false, true);
+          fetchTrackArtwork(restoredTrack);
           savedRestoreRef.current = null;
           setLoadingTracks(false);
           return;
@@ -907,7 +860,7 @@ export default function App() {
     setPosition(initialPos);
     positionRef.current = initialPos;
     setDuration(track.durationMs || 0);
-    await fetchTrackArtwork(track);
+    fetchTrackArtwork(track);
 
     try {
       await Audio.setAudioModeAsync({
@@ -949,7 +902,7 @@ export default function App() {
         sourceLabel: resolvedSource,
         positionMs: initialPos,
       });
-      await syncNotificationSession(track, true, true);
+      await syncNotificationSession(track, true);
     } catch (e) {
       Alert.alert('Ошибка воспроизведения', e.message);
     }
@@ -998,7 +951,7 @@ export default function App() {
         Alert.alert('Ошибка режима', e.message);
       }
     }
-    await syncNotificationSession(currentTrackRef.current, isPlayingRef.current, false);
+    await syncNotificationSession(currentTrackRef.current, isPlayingRef.current);
   };
 
   const toggleRepeat = () => {
