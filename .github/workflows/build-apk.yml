@@ -16,7 +16,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 18
 
       - name: Setup Java JDK
         uses: actions/setup-java@v4
@@ -25,10 +25,10 @@ jobs:
           java-version: '17'
 
       - name: Install dependencies
-        run: npm install --legacy-peer-deps
+        run: npm install --legacy-peer-deps && npm install --no-save @expo/cli@0.17.24 --legacy-peer-deps
 
       - name: Prebuild Android project
-        run: ./node_modules/.bin/expo prebuild --platform android
+        run: npx expo prebuild --platform android
 
       - name: Build APK
         working-directory: android
