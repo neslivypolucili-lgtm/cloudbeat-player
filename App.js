@@ -16,6 +16,7 @@ import {
   Image,
   Dimensions,
   ScrollView,
+  AppState,
 } from 'react-native';
 import { Audio } from 'expo-av';
 import * as MediaLibrary from 'expo-media-library';
@@ -44,15 +45,27 @@ try {
   AsyncStorage = null;
 }
 
-let FileSystem = null;
+let FileSystemLegacy = null;
 try {
-  FileSystem = require('expo-file-system');
+  FileSystemLegacy = require('expo-file-system/legacy');
 } catch (e) {
-  FileSystem = null;
+  try {
+    FileSystemLegacy = require('expo-file-system');
+  } catch (e2) {
+    FileSystemLegacy = null;
+  }
+}
+
+let FileSystemModern = null;
+try {
+  FileSystemModern = require('expo-file-system');
+} catch (e) {
+  FileSystemModern = null;
 }
 
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
-const STORAGE_KEY = '@cloudbeat_state_v1';
+const STORAGE_KEY = '@cloudbeat_state_v2';
+const STATE_FILENAME = 'cloudbeat_state_v2.json';
 
 const PALETTES = [
   {
@@ -155,33 +168,86 @@ function formatTime(millis) {
   return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
 }
 
+function getLegacyDocDir() {
+  if (FileSystemLegacy && typeof FileSystemLegacy.documentDirectory === 'string') {
+    return FileSystemLegacy.documentDirectory;
+  }
+  if (FileSystemLegacy && typeof FileSystemLegacy.cacheDirectory === 'string') {
+    return FileSystemLegacy.cacheDirectory;
+  }
+  return null;
+}
+
 async function readPersistedState() {
   try {
-    if (AsyncStorage) {
+    if (AsyncStorage && typeof AsyncStorage.getItem === 'function') {
       const raw = await AsyncStorage.getItem(STORAGE_KEY);
       if (raw) return JSON.parse(raw);
     }
-    if (FileSystem && FileSystem.documentDirectory) {
-      const path = FileSystem.documentDirectory + 'cloudbeat_state.json';
-      const info = await FileSystem.getInfoAsync(path);
-      if (info.exists) {
-        const raw = await FileSystem.readAsStringAsync(path);
+  } catch (e) {}
+
+  try {
+    const dir = getLegacyDocDir();
+    if (dir && FileSystemLegacy && typeof FileSystemLegacy.readAsStringAsync === 'function') {
+      const path = dir + STATE_FILENAME;
+      const info = await FileSystemLegacy.getInfoAsync(path);
+      if (info && info.exists) {
+        const raw = await FileSystemLegacy.readAsStringAsync(path);
         if (raw) return JSON.parse(raw);
       }
     }
   } catch (e) {}
+
+  try {
+    if (FileSystemModern && FileSystemModern.File && FileSystemModern.Paths) {
+      const file = new FileSystemModern.File(FileSystemModern.Paths.document, STATE_FILENAME);
+      if (file.exists) {
+        const raw = await file.text();
+        if (raw) return JSON.parse(raw);
+      }
+    }
+  } catch (e) {}
+
+  try {
+    if (typeof globalThis !== 'undefined' && globalThis.localStorage) {
+      const raw = globalThis.localStorage.getItem(STORAGE_KEY);
+      if (raw) return JSON.parse(raw);
+    }
+  } catch (e) {}
+
   return null;
 }
 
 async function writePersistedState(payload) {
+  const serialized = JSON.stringify(payload);
+
   try {
-    const serialized = JSON.stringify(payload);
-    if (AsyncStorage) {
+    if (AsyncStorage && typeof AsyncStorage.setItem === 'function') {
       await AsyncStorage.setItem(STORAGE_KEY, serialized);
     }
-    if (FileSystem && FileSystem.documentDirectory) {
-      const path = FileSystem.documentDirectory + 'cloudbeat_state.json';
-      await FileSystem.writeAsStringAsync(path, serialized);
+  } catch (e) {}
+
+  try {
+    const dir = getLegacyDocDir();
+    if (dir && FileSystemLegacy && typeof FileSystemLegacy.writeAsStringAsync === 'function') {
+      const path = dir + STATE_FILENAME;
+      await FileSystemLegacy.writeAsStringAsync(path, serialized);
+    }
+  } catch (e) {}
+
+  try {
+    if (FileSystemModern && FileSystemModern.File && FileSystemModern.Paths) {
+      const file = new FileSystemModern.File(FileSystemModern.Paths.document, STATE_FILENAME);
+      if (!file.exists) {
+        file.create();
+      }
+      file.write(serialized);
+    }
+  } catch (e) {}
+
+  try {
+    if (typeof globalThis !== 'undefined' && globalThis.localStorage) {
+      globalThis.localStorage.setItem(STORAGE_KEY, serialized);
     }
   } catch (e) {}
 }
@@ -189,10 +255,11 @@ async function writePersistedState(payload) {
 export default function App() {
   const [tab, setTab] = useState('home');
   const [paletteKey, setPaletteKey] = useState('lime');
+  const paletteKeyRef = useRef('lime');
   const [paletteModalVisible, setPaletteModalVisible] = useState(false);
 
   const [fullPlayerVisible, setFullPlayerVisible] = useState(false);
-  const [sheetTab, setSheetTab] = useState('controls'); // 'controls' | 'queue'
+  const [sheetTab, setSheetTab] = useState('controls');
   const sheetAnim = useRef(new Animated.Value(SCREEN_HEIGHT)).current;
 
   const [tracks, setTracks] = useState([]);
@@ -206,6 +273,7 @@ export default function App() {
   const [playlists, setPlaylists] = useState([
     { id: 'pl_default', name: 'Избранное', trackIds: [] },
   ]);
+  const playlistsRef = useRef([{ id: 'pl_default', name: 'Избранное', trackIds: [] }]);
   const [newPlaylistName, setNewPlaylistName] = useState('');
   const [activePlaylistId, setActivePlaylistId] = useState(null);
   const [pickerTrack, setPickerTrack] = useState(null);
@@ -237,6 +305,7 @@ export default function App() {
   const currentTrackRef = useRef(null);
   const savedRestoreRef = useRef(null);
   const hydratedRef = useRef(false);
+  const lastSavedTickRef = useRef(0);
 
   const [position, setPosition] = useState(0);
   const positionRef = useRef(0);
@@ -317,6 +386,14 @@ export default function App() {
   }, [shimmerAnim, orbAnim]);
 
   useEffect(() => {
+    paletteKeyRef.current = paletteKey;
+  }, [paletteKey]);
+
+  useEffect(() => {
+    playlistsRef.current = playlists;
+  }, [playlists]);
+
+  useEffect(() => {
     modeKeyRef.current = modeKey;
   }, [modeKey]);
 
@@ -355,14 +432,17 @@ export default function App() {
   const persistCurrentSnapshot = (override = {}) => {
     if (!hydratedRef.current) return;
     const activeTrack = override.track !== undefined ? override.track : currentTrackRef.current;
+    const activeQueue = override.queue ?? queueRef.current;
     writePersistedState({
-      paletteKey: override.paletteKey ?? paletteKey,
+      paletteKey: override.paletteKey ?? paletteKeyRef.current,
       modeKey: override.modeKey ?? modeKeyRef.current,
-      playlists: override.playlists ?? playlists,
+      playlists: override.playlists ?? playlistsRef.current,
       lastTrackId: activeTrack ? activeTrack.id : null,
+      lastTrackTitle: activeTrack ? activeTrack.title : null,
+      lastTrackUri: activeTrack ? activeTrack.uri : null,
       lastPositionMs: override.positionMs ?? positionRef.current,
       lastSourceLabel: override.sourceLabel ?? queueSourceRef.current,
-      lastQueueIds: (override.queue ?? queueRef.current).map((t) => t.id),
+      lastQueueIds: Array.isArray(activeQueue) ? activeQueue.map((t) => t.id) : [],
       isRepeat: override.isRepeat ?? isRepeatRef.current,
       isShuffle: override.isShuffle ?? isShuffleRef.current,
     });
@@ -371,6 +451,17 @@ export default function App() {
   useEffect(() => {
     persistCurrentSnapshot();
   }, [paletteKey, modeKey, playlists, isRepeat, isShuffle, currentIndex, queueSourceLabel]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'background' || nextState === 'inactive') {
+        persistCurrentSnapshot({ positionMs: positionRef.current });
+      }
+    });
+    return () => {
+      sub && sub.remove && sub.remove();
+    };
+  }, []);
 
   useEffect(() => {
     if (!sleepEndTime) {
@@ -484,6 +575,11 @@ export default function App() {
   const pausePlayback = async () => {
     try {
       if (soundRef.current) {
+        const status = await soundRef.current.getStatusAsync().catch(() => null);
+        if (status && status.isLoaded && typeof status.positionMillis === 'number') {
+          positionRef.current = status.positionMillis;
+          setPosition(status.positionMillis);
+        }
         await soundRef.current.pauseAsync();
       }
       setIsPlaying(false);
@@ -564,6 +660,55 @@ export default function App() {
     playFromQueue(prevIdx, q, queueSourceRef.current, 0);
   };
 
+  const addTrackToQueueEnd = (track) => {
+    if (!track) return;
+    const currentQ = queueRef.current || [];
+    const nextQ = [...currentQ, track];
+    setQueue(nextQ);
+    queueRef.current = nextQ;
+    persistCurrentSnapshot({ queue: nextQ });
+    Alert.alert('Добавлено в очередь', `«${track.title}» добавлен в конец очереди.`);
+  };
+
+  const playTrackNextInQueue = (track) => {
+    if (!track) return;
+    const currentQ = queueRef.current || [];
+    const currIdx = currentIndexRef.current;
+
+    if (currentQ.length === 0 || currIdx < 0) {
+      playFromQueue(0, [track], 'Очередь', 0);
+      return;
+    }
+
+    const insertAt = Math.min(currIdx + 1, currentQ.length);
+    const nextQ = [
+      ...currentQ.slice(0, insertAt),
+      track,
+      ...currentQ.slice(insertAt),
+    ];
+    setQueue(nextQ);
+    queueRef.current = nextQ;
+    persistCurrentSnapshot({ queue: nextQ });
+    Alert.alert('Будет следующим', `«${track.title}» поставлен следующим в очереди.`);
+  };
+
+  const removeTrackFromQueue = (indexToRemove) => {
+    const currentQ = queueRef.current || [];
+    if (indexToRemove < 0 || indexToRemove >= currentQ.length) return;
+    const currIdx = currentIndexRef.current;
+    if (indexToRemove === currIdx) {
+      Alert.alert('Нельзя удалить', 'Нельзя удалить трек, который сейчас играет.');
+      return;
+    }
+    const nextQ = currentQ.filter((_, idx) => idx !== indexToRemove);
+    const nextIdx = indexToRemove < currIdx ? currIdx - 1 : currIdx;
+    setQueue(nextQ);
+    queueRef.current = nextQ;
+    setCurrentIndex(nextIdx);
+    currentIndexRef.current = nextIdx;
+    persistCurrentSnapshot({ queue: nextQ });
+  };
+
   useEffect(() => {
     if (!TrackPlayer || !TP_Event) return;
     const subs = [
@@ -587,6 +732,8 @@ export default function App() {
           const ms = Math.max(0, Math.floor(event.position * 1000));
           await soundRef.current.setPositionAsync(ms).catch(() => {});
           setPosition(ms);
+          positionRef.current = ms;
+          persistCurrentSnapshot({ positionMs: ms });
         }
       }),
     ];
@@ -597,6 +744,7 @@ export default function App() {
 
   useEffect(() => {
     return () => {
+      persistCurrentSnapshot({ positionMs: positionRef.current });
       if (soundRef.current) {
         soundRef.current.unloadAsync().catch(() => {});
       }
@@ -632,29 +780,39 @@ export default function App() {
       }));
 
       setTracks(list);
-
-      // Предзагружаем обложки первых треков в фоне
       list.slice(0, 25).forEach((t) => fetchTrackArtwork(t));
 
       const snap = savedSnapshot || savedRestoreRef.current;
-      if (snap && snap.lastTrackId && list.length > 0) {
+      if (snap && (snap.lastTrackId || snap.lastTrackTitle) && list.length > 0) {
         const mapById = new Map(list.map((t) => [t.id, t]));
         const restoredQueue = (snap.lastQueueIds || [])
           .map((id) => mapById.get(id))
           .filter(Boolean);
         const finalQueue = restoredQueue.length > 0 ? restoredQueue : list;
-        const foundIdx = finalQueue.findIndex((t) => t.id === snap.lastTrackId);
+
+        let foundIdx = snap.lastTrackId
+          ? finalQueue.findIndex((t) => t.id === snap.lastTrackId)
+          : -1;
+        if (foundIdx < 0 && snap.lastTrackTitle) {
+          foundIdx = finalQueue.findIndex((t) => t.title === snap.lastTrackTitle);
+        }
+
         if (foundIdx >= 0) {
           const restoredTrack = finalQueue[foundIdx];
+          const savedPos =
+            typeof snap.lastPositionMs === 'number' && snap.lastPositionMs > 0
+              ? snap.lastPositionMs
+              : 0;
           currentTrackRef.current = restoredTrack;
           setQueue(finalQueue);
           queueRef.current = finalQueue;
           setCurrentIndex(foundIdx);
           currentIndexRef.current = foundIdx;
-          setQueueSourceLabel(snap.lastSourceLabel || 'Все треки');
-          queueSourceRef.current = snap.lastSourceLabel || 'Все треки';
-          setPosition(snap.lastPositionMs || 0);
-          positionRef.current = snap.lastPositionMs || 0;
+          const label = snap.lastSourceLabel || 'Все треки';
+          setQueueSourceLabel(label);
+          queueSourceRef.current = label;
+          setPosition(savedPos);
+          positionRef.current = savedPos;
           setDuration(restoredTrack.durationMs || 0);
           fetchTrackArtwork(restoredTrack);
           savedRestoreRef.current = null;
@@ -690,13 +848,17 @@ export default function App() {
       if (!mounted) return;
       if (saved) {
         savedRestoreRef.current = saved;
-        if (saved.paletteKey) setPaletteKey(saved.paletteKey);
+        if (saved.paletteKey) {
+          setPaletteKey(saved.paletteKey);
+          paletteKeyRef.current = saved.paletteKey;
+        }
         if (saved.modeKey) {
           setModeKey(saved.modeKey);
           modeKeyRef.current = saved.modeKey;
         }
         if (Array.isArray(saved.playlists) && saved.playlists.length > 0) {
           setPlaylists(saved.playlists);
+          playlistsRef.current = saved.playlists;
         }
         if (typeof saved.isRepeat === 'boolean') {
           setIsRepeat(saved.isRepeat);
@@ -724,6 +886,12 @@ export default function App() {
       const pos = status.positionMillis || 0;
       setPosition(pos);
       positionRef.current = pos;
+
+      const now = Date.now();
+      if (now - lastSavedTickRef.current >= 3000) {
+        lastSavedTickRef.current = now;
+        persistCurrentSnapshot({ positionMs: pos });
+      }
     }
     if (status.didJustFinish) {
       if (isRepeatRef.current) {
@@ -753,6 +921,7 @@ export default function App() {
     const track = targetQueue[index];
     const activeMode = MODES.find((m) => m.key === modeKeyRef.current) || MODES[0];
     const resolvedSource = sourceLabel || queueSourceRef.current || 'Все треки';
+    const initialPos = startPositionMs > 0 ? startPositionMs : 0;
 
     currentTrackRef.current = track;
     setQueue(targetQueue);
@@ -761,8 +930,8 @@ export default function App() {
     queueSourceRef.current = resolvedSource;
     setCurrentIndex(index);
     currentIndexRef.current = index;
-    setPosition(startPositionMs || 0);
-    positionRef.current = startPositionMs || 0;
+    setPosition(initialPos);
+    positionRef.current = initialPos;
     setDuration(track.durationMs || 0);
     fetchTrackArtwork(track);
 
@@ -783,7 +952,7 @@ export default function App() {
         { uri: track.uri },
         {
           shouldPlay: true,
-          positionMillis: startPositionMs > 0 ? startPositionMs : 0,
+          positionMillis: initialPos,
           rate: activeMode.rate,
           shouldCorrectPitch: false,
           progressUpdateIntervalMillis: 500,
@@ -791,16 +960,20 @@ export default function App() {
         onPlaybackStatusUpdate
       );
 
+      if (initialPos > 0) {
+        await newSound.setPositionAsync(initialPos).catch(() => {});
+      }
       await newSound.setRateAsync(activeMode.rate, false).catch(() => {});
       setSound(newSound);
       soundRef.current = newSound;
       setIsPlaying(true);
       isPlayingRef.current = true;
+      lastSavedTickRef.current = Date.now();
       persistCurrentSnapshot({
         track,
         queue: targetQueue,
         sourceLabel: resolvedSource,
-        positionMs: startPositionMs || 0,
+        positionMs: initialPos,
       });
       await syncNotificationSession(track, true);
     } catch (e) {
@@ -818,6 +991,7 @@ export default function App() {
       await soundRef.current.setPositionAsync(target);
       setPosition(target);
       positionRef.current = target;
+      persistCurrentSnapshot({ positionMs: target });
     } catch (e) {
       Alert.alert('Ошибка перемотки', e.message);
     }
@@ -834,12 +1008,15 @@ export default function App() {
       } catch (e) {
         Alert.alert('Ошибка перемотки', e.message);
       }
+    } else {
+      persistCurrentSnapshot({ positionMs: valueMs });
     }
   };
 
   const handleSelectMode = async (nextMode) => {
     setModeKey(nextMode.key);
     modeKeyRef.current = nextMode.key;
+    persistCurrentSnapshot({ modeKey: nextMode.key });
     if (soundRef.current) {
       try {
         await soundRef.current.setRateAsync(nextMode.rate, false);
@@ -877,22 +1054,28 @@ export default function App() {
       name: trimmed,
       trackIds: [],
     };
-    setPlaylists((prev) => [...prev, created]);
+    setPlaylists((prev) => {
+      const next = [...prev, created];
+      playlistsRef.current = next;
+      return next;
+    });
     setNewPlaylistName('');
     setActivePlaylistId(created.id);
   };
 
   const toggleTrackInPlaylist = (playlistId, trackId) => {
-    setPlaylists((prev) =>
-      prev.map((pl) => {
+    setPlaylists((prev) => {
+      const next = prev.map((pl) => {
         if (pl.id !== playlistId) return pl;
         const exists = pl.trackIds.includes(trackId);
         return {
           ...pl,
           trackIds: exists ? pl.trackIds.filter((id) => id !== trackId) : [...pl.trackIds, trackId],
         };
-      })
-    );
+      });
+      playlistsRef.current = next;
+      return next;
+    });
   };
 
   const playPlaylist = (playlist, shuffled = false) => {
@@ -1090,7 +1273,11 @@ export default function App() {
 
               <View style={{ flex: 1, marginLeft: 14 }}>
                 <Text style={[styles.heroLabel, { color: COLORS.textMuted }]}>
-                  {isPlaying ? 'Сейчас играет' : currentTrack ? 'Продолжить трек' : 'Готов к запуску'}
+                  {isPlaying
+                    ? 'Сейчас играет'
+                    : currentTrack
+                    ? `Продолжить с ${formatTime(position)}`
+                    : 'Готов к запуску'}
                 </Text>
                 <Text style={[styles.heroTitle, { color: COLORS.text }]} numberOfLines={1}>
                   {currentTrack ? currentTrack.title : 'Нажмите Play или выберите трек'}
@@ -1157,7 +1344,9 @@ export default function App() {
           </View>
 
           <View style={styles.sectionHeaderRow}>
-            <Text style={[styles.sectionTitle, { color: COLORS.text }]}>Быстрый запуск плейлистов</Text>
+            <Text style={[styles.sectionTitle, { color: COLORS.text }]}>
+              Быстрый запуск плейлистов
+            </Text>
             <TouchableOpacity onPress={() => setTab('playlists')}>
               <Text style={[styles.sectionLink, { color: COLORS.accent }]}>Все</Text>
             </TouchableOpacity>
@@ -1640,7 +1829,6 @@ export default function App() {
         </View>
       )}
 
-      {/* ВСПЛЫВАЮЩИЙ ПОЛНОЭКРАННЫЙ ПЛЕЕР СНИЗУ ВВЕРХ */}
       <Modal
         visible={fullPlayerVisible}
         transparent
@@ -1975,36 +2163,46 @@ export default function App() {
                 renderItem={({ item, index }) => {
                   const isCurrent = index === currentIndex;
                   return (
-                    <TouchableOpacity
+                    <View
                       style={[
                         styles.rowCard,
                         {
                           backgroundColor: isCurrent ? COLORS.surfaceAlt : COLORS.surface,
                           borderColor: isCurrent ? COLORS.accent : COLORS.border,
-                          paddingVertical: 10,
-                          paddingLeft: 12,
                         },
                       ]}
-                      onPress={() => playFromQueue(index, queue, queueSourceLabel, 0)}
                     >
-                      {renderTrackArtwork(item, 40, 10, 18)}
-                      <View style={{ marginLeft: 12, flex: 1 }}>
-                        <Text style={[styles.rowTitle, { color: COLORS.text }]} numberOfLines={1}>
-                          {item.title}
-                        </Text>
-                        <Text style={[styles.rowSub, { color: COLORS.textMuted }]}>
-                          {isCurrent ? 'Текущий трек' : formatTime(item.durationMs)}
-                        </Text>
-                      </View>
-                      {isCurrent && (
+                      <TouchableOpacity
+                        style={styles.rowMain}
+                        onPress={() => playFromQueue(index, queue, queueSourceLabel, 0)}
+                      >
+                        {renderTrackArtwork(item, 40, 10, 18)}
+                        <View style={{ marginLeft: 12, flex: 1 }}>
+                          <Text style={[styles.rowTitle, { color: COLORS.text }]} numberOfLines={1}>
+                            {item.title}
+                          </Text>
+                          <Text style={[styles.rowSub, { color: COLORS.textMuted }]}>
+                            {isCurrent ? 'Сейчас играет' : formatTime(item.durationMs)}
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+
+                      {isCurrent ? (
                         <Ionicons
                           name={isPlaying ? 'volume-high' : 'pause-circle'}
                           size={20}
                           color={COLORS.accent}
-                          style={{ marginRight: 8 }}
+                          style={{ marginRight: 10 }}
                         />
+                      ) : (
+                        <TouchableOpacity
+                          style={styles.removeBtn}
+                          onPress={() => removeTrackFromQueue(index)}
+                        >
+                          <Ionicons name="close-circle-outline" size={20} color={COLORS.textMuted} />
+                        </TouchableOpacity>
                       )}
-                    </TouchableOpacity>
+                    </View>
                   );
                 }}
               />
@@ -2013,7 +2211,6 @@ export default function App() {
         </View>
       </Modal>
 
-      {/* МОДАЛ ТАЙМЕРА СНА */}
       <Modal
         visible={sleepModalVisible}
         transparent
@@ -2042,9 +2239,7 @@ export default function App() {
               >
                 <Text style={[styles.rowTitle, { color: COLORS.text }]}>{opt.label}</Text>
                 <Ionicons
-                  name={
-                    (opt.minutes === 0 && !sleepEndTime) ? 'checkmark-circle' : 'time-outline'
-                  }
+                  name={opt.minutes === 0 && !sleepEndTime ? 'checkmark-circle' : 'time-outline'}
                   size={20}
                   color={opt.minutes === 0 && !sleepEndTime ? COLORS.accent : COLORS.textMuted}
                 />
@@ -2064,7 +2259,6 @@ export default function App() {
         </View>
       </Modal>
 
-      {/* МОДАЛ ВЫБОРА ЦВЕТОВОЙ ПАЛИТРЫ */}
       <Modal
         visible={paletteModalVisible}
         transparent
@@ -2091,6 +2285,8 @@ export default function App() {
                   style={[styles.modalOption, { borderBottomColor: COLORS.border }]}
                   onPress={() => {
                     setPaletteKey(p.key);
+                    paletteKeyRef.current = p.key;
+                    persistCurrentSnapshot({ paletteKey: p.key });
                     setPaletteModalVisible(false);
                   }}
                 >
@@ -2120,7 +2316,6 @@ export default function App() {
         </View>
       </Modal>
 
-      {/* МОДАЛ ДОБАВЛЕНИЯ В ПЛЕЙЛИСТ */}
       <Modal
         visible={!!pickerTrack}
         transparent
@@ -2137,7 +2332,38 @@ export default function App() {
             <Text style={[styles.modalTitle, { color: COLORS.text }]} numberOfLines={1}>
               {pickerTrack ? pickerTrack.title : ''}
             </Text>
-            <Text style={[styles.modalSub, { color: COLORS.textMuted }]}>Добавить в плейлист:</Text>
+
+            <Text style={[styles.modalSub, { color: COLORS.textMuted }]}>Очередь воспроизведения:</Text>
+
+            <TouchableOpacity
+              style={[styles.modalOption, { borderBottomColor: COLORS.border }]}
+              onPress={() => {
+                if (pickerTrack) {
+                  playTrackNextInQueue(pickerTrack);
+                  setPickerTrack(null);
+                }
+              }}
+            >
+              <Text style={[styles.rowTitle, { color: COLORS.text }]}>Поставить следующим</Text>
+              <Ionicons name="return-down-forward-outline" size={21} color={COLORS.accent} />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.modalOption, { borderBottomColor: COLORS.border }]}
+              onPress={() => {
+                if (pickerTrack) {
+                  addTrackToQueueEnd(pickerTrack);
+                  setPickerTrack(null);
+                }
+              }}
+            >
+              <Text style={[styles.rowTitle, { color: COLORS.text }]}>Добавить в конец очереди</Text>
+              <Ionicons name="add-outline" size={22} color={COLORS.accent} />
+            </TouchableOpacity>
+
+            <Text style={[styles.modalSub, { color: COLORS.textMuted, marginTop: 14 }]}>
+              Добавить в плейлист:
+            </Text>
 
             {playlists.map((pl) => {
               const inside = pickerTrack ? pl.trackIds.includes(pickerTrack.id) : false;
@@ -2172,7 +2398,6 @@ export default function App() {
         </View>
       </Modal>
 
-      {/* НИЖНЯЯ ПАНЕЛЬ НАВИГАЦИИ */}
       <View style={[styles.tabBar, { backgroundColor: COLORS.tabBg, borderTopColor: COLORS.border }]}>
         <TouchableOpacity onPress={() => setTab('home')} style={styles.tabItem}>
           <Ionicons
