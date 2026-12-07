@@ -646,18 +646,23 @@ function CloudBeatApp() {
     })
   ).current;
 
-  useEffect(() => {
+  const startPulseAnimations = () => {
+    shimmerAnim.stopAnimation();
+    orbAnim.stopAnimation();
+    shimmerAnim.setValue(0);
+    orbAnim.setValue(0);
+
     const loop1 = Animated.loop(
       Animated.sequence([
         Animated.timing(shimmerAnim, {
           toValue: 1,
-          duration: 3000,
+          duration: 1800,
           easing: Easing.inOut(Easing.sin),
           useNativeDriver: true,
         }),
         Animated.timing(shimmerAnim, {
           toValue: 0,
-          duration: 3000,
+          duration: 1800,
           easing: Easing.inOut(Easing.sin),
           useNativeDriver: true,
         }),
@@ -687,7 +692,14 @@ function CloudBeatApp() {
       loop1.stop();
       loop2.stop();
     };
-  }, [shimmerAnim, orbAnim]);
+  };
+
+  useEffect(() => {
+    const stopLoops = startPulseAnimations();
+    return () => {
+      stopLoops && stopLoops();
+    };
+  }, [paletteKey]);
 
   useEffect(() => {
     paletteKeyRef.current = paletteKey;
@@ -788,6 +800,8 @@ function CloudBeatApp() {
       if (nextState === 'background' || nextState === 'inactive') {
         persistCurrentSnapshot({ positionMs: positionRef.current });
         AsyncStorage.setItem(ARTWORK_CACHE_KEY, JSON.stringify(artworkIndexRef.current)).catch(() => {});
+      } else if (nextState === 'active') {
+        startPulseAnimations();
       }
     });
     return () => {
@@ -1050,46 +1064,36 @@ function CloudBeatApp() {
   };
 
   const pausePlayback = async () => {
-    if (playbackBusyRef.current) return;
-    playbackBusyRef.current = true;
-    try {
-      const currentSnd = soundRef.current;
-      if (currentSnd) {
-        const status = await currentSnd.getStatusAsync().catch(() => null);
-        if (status && status.isLoaded && typeof status.positionMillis === 'number') {
-          positionRef.current = status.positionMillis;
-          setPosition(status.positionMillis);
-        }
-        await currentSnd.pauseAsync().catch(() => {});
+    const currentSnd = soundRef.current;
+    if (currentSnd) {
+      const status = await currentSnd.getStatusAsync().catch(() => null);
+      if (status && status.isLoaded && typeof status.positionMillis === 'number') {
+        positionRef.current = status.positionMillis;
+        setPosition(status.positionMillis);
       }
-      setIsPlaying(false);
-      isPlayingRef.current = false;
-      persistCurrentSnapshot({ positionMs: positionRef.current });
-      await syncNotificationSession(
-        currentTrackRef.current,
-        false,
-        false,
-        positionRef.current,
-        durationRef.current
-      );
-    } finally {
-      playbackBusyRef.current = false;
+      await currentSnd.pauseAsync().catch(() => {});
     }
+    setIsPlaying(false);
+    isPlayingRef.current = false;
+    persistCurrentSnapshot({ positionMs: positionRef.current });
+    await syncNotificationSession(
+      currentTrackRef.current,
+      false,
+      false,
+      positionRef.current,
+      durationRef.current
+    );
   };
 
   const resumePlayback = async () => {
-    if (playbackBusyRef.current) return;
-    playbackBusyRef.current = true;
     const activeMode = MODES.find((m) => m.key === modeKeyRef.current) || MODES[0];
     try {
       if (!soundRef.current) {
         if (queueRef.current.length > 0) {
           const idx = currentIndexRef.current >= 0 ? currentIndexRef.current : 0;
-          playbackBusyRef.current = false;
           await playFromQueue(idx, queueRef.current, queueSourceRef.current, positionRef.current);
           return;
         } else if (tracksRef.current.length > 0) {
-          playbackBusyRef.current = false;
           await playFromQueue(0, tracksRef.current, 'Все треки', 0);
           return;
         }
@@ -1112,29 +1116,36 @@ function CloudBeatApp() {
       );
     } catch (e) {
       Alert.alert('Ошибка воспроизведения', e?.message || String(e));
-    } finally {
-      playbackBusyRef.current = false;
     }
   };
 
   const togglePlay = async () => {
     if (playbackBusyRef.current) return;
-    if (!soundRef.current) {
-      if (queueRef.current.length > 0) {
-        const idx = currentIndexRef.current >= 0 ? currentIndexRef.current : 0;
-        await playFromQueue(idx, queueRef.current, queueSourceRef.current, positionRef.current);
-      } else if (tracksRef.current.length > 0) {
-        await playFromQueue(0, tracksRef.current, 'Все треки', 0);
-      } else {
-        setTab('library');
+    playbackBusyRef.current = true;
+    try {
+      if (!soundRef.current) {
+        if (queueRef.current.length > 0) {
+          const idx = currentIndexRef.current >= 0 ? currentIndexRef.current : 0;
+          playbackBusyRef.current = false;
+          await playFromQueue(idx, queueRef.current, queueSourceRef.current, positionRef.current);
+          return;
+        } else if (tracksRef.current.length > 0) {
+          playbackBusyRef.current = false;
+          await playFromQueue(0, tracksRef.current, 'Все треки', 0);
+          return;
+        } else {
+          setTab('library');
+          return;
+        }
       }
-      return;
-    }
 
-    if (isPlayingRef.current) {
-      await pausePlayback();
-    } else {
-      await resumePlayback();
+      if (isPlayingRef.current) {
+        await pausePlayback();
+      } else {
+        await resumePlayback();
+      }
+    } finally {
+      playbackBusyRef.current = false;
     }
   };
 
@@ -1431,16 +1442,29 @@ function CloudBeatApp() {
 
   const onPlaybackStatusUpdate = (status) => {
     if (!status || !status.isLoaded) return;
-    setIsPlaying(status.isPlaying);
-    isPlayingRef.current = status.isPlaying;
+    if (status.isPlaying !== isPlayingRef.current) {
+      setIsPlaying(status.isPlaying);
+      isPlayingRef.current = status.isPlaying;
+      syncNotificationSession(
+        currentTrackRef.current,
+        status.isPlaying,
+        false,
+        status.positionMillis || 0,
+        status.durationMillis || durationRef.current || 0
+      ).catch(() => {});
+    }
     const dur = status.durationMillis || 0;
-    setDuration(dur);
-    durationRef.current = dur;
+    if (dur > 0 && dur !== durationRef.current) {
+      setDuration(dur);
+      durationRef.current = dur;
+    }
 
     if (!isSeeking) {
       const pos = status.positionMillis || 0;
-      setPosition(pos);
-      positionRef.current = pos;
+      if (Math.abs(pos - positionRef.current) >= 40) {
+        setPosition(pos);
+        positionRef.current = pos;
+      }
 
       if (status.isPlaying) {
         syncNotificationProgress(pos, dur);
@@ -1521,7 +1545,7 @@ function CloudBeatApp() {
           positionMillis: initialPos,
           rate: activeMode.rate,
           shouldCorrectPitch: false,
-          progressUpdateIntervalMillis: 500,
+          progressUpdateIntervalMillis: 100,
         },
         onPlaybackStatusUpdate
       );
@@ -1742,7 +1766,12 @@ function CloudBeatApp() {
 
   const playGlowScale = shimmerAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: [1, 1.12],
+    outputRange: [1, 1.18],
+  });
+
+  const playGlowOpacity = shimmerAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.28, 0.72],
   });
 
   const miniTranslateY = miniPlayerAnim.interpolate({
@@ -2779,6 +2808,7 @@ function CloudBeatApp() {
                         styles.playBtnPulseRing,
                         {
                           backgroundColor: COLORS.accentGlow,
+                          opacity: playGlowOpacity,
                           transform: [{ scale: playGlowScale }],
                         },
                       ]}
