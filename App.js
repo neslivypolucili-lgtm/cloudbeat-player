@@ -137,7 +137,7 @@ const PALETTES = [
     text: '#EDF5EF',
     textMuted: '#8FA396',
     textDim: '#5A6E61',
-    tabBg: 'rgba(9, 15, 11, 0.72)',
+    tabBg: 'rgba(14, 22, 18, 0.42)',
   },
   {
     key: 'forest',
@@ -156,7 +156,7 @@ const PALETTES = [
     text: '#E6F0EA',
     textMuted: '#809688',
     textDim: '#516659',
-    tabBg: 'rgba(8, 13, 10, 0.72)',
+    tabBg: 'rgba(12, 20, 16, 0.42)',
   },
   {
     key: 'graphite',
@@ -175,7 +175,7 @@ const PALETTES = [
     text: '#EEF1EF',
     textMuted: '#8D9691',
     textDim: '#5C6460',
-    tabBg: 'rgba(10, 12, 11, 0.72)',
+    tabBg: 'rgba(17, 19, 18, 0.42)',
   },
   {
     key: 'silver',
@@ -194,7 +194,7 @@ const PALETTES = [
     text: '#F3F6F4',
     textMuted: '#9BA39E',
     textDim: '#67706B',
-    tabBg: 'rgba(11, 13, 12, 0.72)',
+    tabBg: 'rgba(19, 22, 21, 0.42)',
   },
 ];
 
@@ -369,21 +369,23 @@ function CloudBeatApp() {
   const closeFullPlayer = () => {
     Animated.timing(sheetAnim, {
       toValue: SCREEN_HEIGHT,
-      duration: 240,
+      duration: 210,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
     }).start(() => {
+      sheetAnim.setValue(SCREEN_HEIGHT);
       setFullPlayerVisible(false);
     });
   };
 
   const miniPanResponder = useRef(
     PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
       onMoveShouldSetPanResponder: (_, gestureState) => {
-        return gestureState.dy < -8 && Math.abs(gestureState.dy) > Math.abs(gestureState.dx) * 1.2;
+        return gestureState.dy < -6 && Math.abs(gestureState.dy) > Math.abs(gestureState.dx);
       },
       onPanResponderRelease: (_, gestureState) => {
-        if (gestureState.dy < -24 || gestureState.vy < -0.45) {
+        if (gestureState.dy < -18 || gestureState.vy < -0.35) {
           openFullPlayer('controls');
         }
       },
@@ -392,8 +394,9 @@ function CloudBeatApp() {
 
   const sheetDragPanResponder = useRef(
     PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
       onMoveShouldSetPanResponder: (_, gestureState) => {
-        return gestureState.dy > 8 && Math.abs(gestureState.dy) > Math.abs(gestureState.dx) * 1.2;
+        return gestureState.dy > 6 && Math.abs(gestureState.dy) > Math.abs(gestureState.dx);
       },
       onPanResponderMove: (_, gestureState) => {
         if (gestureState.dy > 0) {
@@ -401,7 +404,7 @@ function CloudBeatApp() {
         }
       },
       onPanResponderRelease: (_, gestureState) => {
-        if (gestureState.dy > 125 || gestureState.vy > 0.75) {
+        if (gestureState.dy > 75 || gestureState.vy > 0.45) {
           closeFullPlayer();
         } else {
           Animated.spring(sheetAnim, {
@@ -411,6 +414,14 @@ function CloudBeatApp() {
             useNativeDriver: true,
           }).start();
         }
+      },
+      onPanResponderTerminate: () => {
+        Animated.spring(sheetAnim, {
+          toValue: 0,
+          damping: 22,
+          stiffness: 260,
+          useNativeDriver: true,
+        }).start();
       },
     })
   ).current;
@@ -1957,6 +1968,7 @@ function CloudBeatApp() {
       >
         <View style={styles.sheetBackdrop}>
           <Animated.View
+            {...sheetDragPanResponder.panHandlers}
             style={[
               styles.fullSheet,
               {
@@ -1980,46 +1992,44 @@ function CloudBeatApp() {
               ]}
             />
 
-            <View {...sheetDragPanResponder.panHandlers}>
-              <View style={[styles.sheetDragPill, { backgroundColor: COLORS.border }]} />
+            <View style={[styles.sheetDragPill, { backgroundColor: COLORS.border }]} />
 
-              <View style={styles.sheetTopBar}>
-                <TouchableOpacity
-                  style={[
-                    styles.iconCircleBtn,
-                    { backgroundColor: COLORS.surface, borderColor: COLORS.border },
-                  ]}
-                  onPress={closeFullPlayer}
-                >
-                  <Ionicons name="chevron-down" size={22} color={COLORS.text} />
-                </TouchableOpacity>
+            <View style={styles.sheetTopBar}>
+              <TouchableOpacity
+                style={[
+                  styles.iconCircleBtn,
+                  { backgroundColor: COLORS.surface, borderColor: COLORS.border },
+                ]}
+                onPress={closeFullPlayer}
+              >
+                <Ionicons name="chevron-down" size={22} color={COLORS.text} />
+              </TouchableOpacity>
 
-                <View style={styles.sheetCenterHeader}>
-                  <Text style={[styles.sheetOverline, { color: COLORS.textMuted }]}>
-                    ИСТОЧНИК ОЧЕРЕДИ
-                  </Text>
-                  <Text style={[styles.sheetSourceTitle, { color: COLORS.text }]} numberOfLines={1}>
-                    {queueSourceLabel}
-                  </Text>
-                </View>
-
-                <TouchableOpacity
-                  style={[
-                    styles.iconCircleBtn,
-                    {
-                      backgroundColor: sleepEndTime ? COLORS.accentSoft : COLORS.surface,
-                      borderColor: sleepEndTime ? COLORS.accent : COLORS.border,
-                    },
-                  ]}
-                  onPress={() => setSleepModalVisible(true)}
-                >
-                  <Ionicons
-                    name="moon"
-                    size={18}
-                    color={sleepEndTime ? COLORS.accent : COLORS.textMuted}
-                  />
-                </TouchableOpacity>
+              <View style={styles.sheetCenterHeader}>
+                <Text style={[styles.sheetOverline, { color: COLORS.textMuted }]}>
+                  ИСТОЧНИК ОЧЕРЕДИ
+                </Text>
+                <Text style={[styles.sheetSourceTitle, { color: COLORS.text }]} numberOfLines={1}>
+                  {queueSourceLabel}
+                </Text>
               </View>
+
+              <TouchableOpacity
+                style={[
+                  styles.iconCircleBtn,
+                  {
+                    backgroundColor: sleepEndTime ? COLORS.accentSoft : COLORS.surface,
+                    borderColor: sleepEndTime ? COLORS.accent : COLORS.border,
+                  },
+                ]}
+                onPress={() => setSleepModalVisible(true)}
+              >
+                <Ionicons
+                  name="moon"
+                  size={18}
+                  color={sleepEndTime ? COLORS.accent : COLORS.textMuted}
+                />
+              </TouchableOpacity>
             </View>
 
             <View
@@ -2064,7 +2074,7 @@ function CloudBeatApp() {
             </View>
 
             {sheetTab === 'controls' ? (
-              <View style={styles.sheetControlsBody} {...sheetDragPanResponder.panHandlers}>
+              <View style={styles.sheetControlsBody}>
                 <View style={styles.coverStage}>
                   <Animated.View
                     pointerEvents="none"
@@ -2525,13 +2535,18 @@ function CloudBeatApp() {
       <View style={[styles.tabBarWrap, { borderTopColor: COLORS.border }]}>
         {BlurView ? (
           <BlurView
-            intensity={36}
+            intensity={65}
             tint="dark"
+            experimentalBlurMethod="dimezisBlurView"
             style={[StyleSheet.absoluteFill, { backgroundColor: COLORS.tabBg }]}
           />
         ) : (
           <View style={[StyleSheet.absoluteFill, { backgroundColor: COLORS.tabBg }]} />
         )}
+        <View
+          pointerEvents="none"
+          style={[styles.tabGlassTopLine, { backgroundColor: COLORS.accentSoft }]}
+        />
 
         <TouchableOpacity onPress={() => setTab('home')} style={styles.tabItem}>
           <Ionicons
@@ -2733,9 +2748,9 @@ const styles = StyleSheet.create({
     paddingBottom: 18,
   },
   sheetDragPill: {
-    width: 40,
-    height: 4,
-    borderRadius: 2,
+    width: 44,
+    height: 5,
+    borderRadius: 2.5,
     alignSelf: 'center',
     marginBottom: 10,
   },
@@ -3077,9 +3092,7 @@ const styles = StyleSheet.create({
   },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.72)',
-    justifyContent: 'center',
-    padding: 20,
+    backgroundColor: 'rgba(0,0,0,0.65)',
   },
   modalCard: {
     borderRadius: 20,
@@ -3111,6 +3124,13 @@ const styles = StyleSheet.create({
     minHeight: 54,
     alignItems: 'center',
     overflow: 'hidden',
+  },
+  tabGlassTopLine: {
+    position: 'absolute',
+    top: 0,
+    left: 24,
+    right: 24,
+    height: 1,
   },
   tabItem: {
     flex: 1,
