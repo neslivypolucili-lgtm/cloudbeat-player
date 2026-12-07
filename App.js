@@ -28,14 +28,6 @@ import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system';
 
-let BlurView = null;
-try {
-  const blurMod = require('expo-blur');
-  BlurView = blurMod.BlurView || null;
-} catch (e) {
-  BlurView = null;
-}
-
 let TrackPlayer = null;
 let TP_Capability = null;
 let TP_Event = null;
@@ -138,7 +130,7 @@ const PALETTES = [
     text: '#EDF5EF',
     textMuted: '#8FA396',
     textDim: '#5A6E61',
-    tabBg: 'rgba(16, 26, 21, 0.28)',
+    tabBg: '#0B120E',
   },
   {
     key: 'forest',
@@ -157,7 +149,7 @@ const PALETTES = [
     text: '#E6F0EA',
     textMuted: '#809688',
     textDim: '#516659',
-    tabBg: 'rgba(14, 24, 19, 0.28)',
+    tabBg: '#09100C',
   },
   {
     key: 'graphite',
@@ -176,7 +168,7 @@ const PALETTES = [
     text: '#EEF1EF',
     textMuted: '#8D9691',
     textDim: '#5C6460',
-    tabBg: 'rgba(20, 23, 21, 0.28)',
+    tabBg: '#0D0F0E',
   },
   {
     key: 'silver',
@@ -195,7 +187,7 @@ const PALETTES = [
     text: '#F3F6F4',
     textMuted: '#9BA39E',
     textDim: '#67706B',
-    tabBg: 'rgba(22, 26, 24, 0.28)',
+    tabBg: '#0F1211',
   },
 ];
 
@@ -212,6 +204,151 @@ const SLEEP_OPTIONS = [
   { minutes: 45, label: '45 мин' },
   { minutes: 60, label: '60 мин' },
 ];
+
+const B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+function base64ToBytes(b64) {
+  const clean = (b64 || '').replace(/[^A-Za-z0-9+/=]/g, '');
+  const out = [];
+  for (let i = 0; i < clean.length; i += 4) {
+    const c1 = B64_CHARS.indexOf(clean[i]);
+    const c2 = B64_CHARS.indexOf(clean[i + 1]);
+    const c3 = clean[i + 2] === '=' ? -1 : B64_CHARS.indexOf(clean[i + 2]);
+    const c4 = clean[i + 3] === '=' ? -1 : B64_CHARS.indexOf(clean[i + 3]);
+    if (c1 < 0 || c2 < 0) break;
+    out.push((c1 << 2) | (c2 >> 4));
+    if (c3 >= 0) out.push(((c2 & 15) << 4) | (c3 >> 2));
+    if (c4 >= 0) out.push(((c3 & 3) << 6) | c4);
+  }
+  return out;
+}
+
+function bytesToBase64(bytes) {
+  let res = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b1 = bytes[i];
+    const b2 = i + 1 < bytes.length ? bytes[i + 1] : 0;
+    const b3 = i + 2 < bytes.length ? bytes[i + 2] : 0;
+    const t = (b1 << 16) | (b2 << 8) | b3;
+    res += B64_CHARS[(t >> 18) & 63];
+    res += B64_CHARS[(t >> 12) & 63];
+    res += i + 1 < bytes.length ? B64_CHARS[(t >> 6) & 63] : '=';
+    res += i + 2 < bytes.length ? B64_CHARS[t & 63] : '=';
+  }
+  return res;
+}
+
+function isJpeg(bytes, idx) {
+  return idx + 2 < bytes.length && bytes[idx] === 0xff && bytes[idx + 1] === 0xd8 && bytes[idx + 2] === 0xff;
+}
+
+function isPng(bytes, idx) {
+  return (
+    idx + 7 < bytes.length &&
+    bytes[idx] === 0x89 &&
+    bytes[idx + 1] === 0x50 &&
+    bytes[idx + 2] === 0x4e &&
+    bytes[idx + 3] === 0x47
+  );
+}
+
+function extractEmbeddedCoverDataUri(bytes) {
+  if (!bytes || bytes.length < 16) return null;
+
+  // ID3v2 header: 'ID3'
+  if (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) {
+    const ver = bytes[3];
+    const tagSize =
+      ((bytes[6] & 0x7f) << 21) |
+      ((bytes[7] & 0x7f) << 14) |
+      ((bytes[8] & 0x7f) << 7) |
+      (bytes[9] & 0x7f);
+    const limit = Math.min(bytes.length, tagSize + 10);
+    let pos = 10;
+    if (bytes[5] & 0x40 && pos + 4 < limit) {
+      const extSize =
+        ver === 4
+          ? ((bytes[pos] & 0x7f) << 21) |
+            ((bytes[pos + 1] & 0x7f) << 14) |
+            ((bytes[pos + 2] & 0x7f) << 7) |
+            (bytes[pos + 3] & 0x7f)
+          : ((bytes[pos] << 24) | (bytes[pos + 1] << 16) | (bytes[pos + 2] << 8) | bytes[pos + 3]) >>> 0;
+      pos += Math.max(4, extSize);
+    }
+
+    while (pos + 10 < limit) {
+      const frameId = String.fromCharCode(bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]);
+      const frameSize =
+        ver === 4
+          ? ((bytes[pos + 4] & 0x7f) << 21) |
+            ((bytes[pos + 5] & 0x7f) << 14) |
+            ((bytes[pos + 6] & 0x7f) << 7) |
+            (bytes[pos + 7] & 0x7f)
+          : ((bytes[pos + 4] << 24) |
+              (bytes[pos + 5] << 16) |
+              (bytes[pos + 6] << 8) |
+              bytes[pos + 7]) >>> 0;
+
+      if (!/^[A-Z0-9]{3,4}$/.test(frameId) || frameSize <= 0 || pos + 10 + frameSize > limit) {
+        break;
+      }
+
+      if (frameId === 'APIC') {
+        const frameStart = pos + 10;
+        const frameEnd = frameStart + frameSize;
+        const encoding = bytes[frameStart];
+        let p = frameStart + 1;
+        let mime = '';
+        while (p < frameEnd && bytes[p] !== 0) {
+          mime += String.fromCharCode(bytes[p]);
+          p++;
+        }
+        if (p < frameEnd) p++; // null terminator
+        if (p < frameEnd) p++; // picture type byte
+
+        if (encoding === 0 || encoding === 3) {
+          while (p < frameEnd && bytes[p] !== 0) p++;
+          if (p < frameEnd) p++;
+        } else {
+          while (p + 1 < frameEnd && !(bytes[p] === 0 && bytes[p + 1] === 0)) p += 2;
+          if (p + 1 < frameEnd) p += 2;
+        }
+
+        if (p < frameEnd) {
+          const imgBytes = bytes.slice(p, frameEnd);
+          if (imgBytes.length > 100) {
+            const lowerMime = mime.toLowerCase();
+            const detectedMime = lowerMime.includes('png') || isPng(imgBytes, 0)
+              ? 'image/png'
+              : 'image/jpeg';
+            return `data:${detectedMime};base64,${bytesToBase64(imgBytes)}`;
+          }
+        }
+      }
+
+      pos += 10 + frameSize;
+    }
+  }
+
+  // Fallback scan for JPEG / PNG signature inside first ~256KB header chunk
+  const scanLimit = Math.min(bytes.length - 8, 250000);
+  for (let i = 0; i < scanLimit; i++) {
+    if (isJpeg(bytes, i)) {
+      const slice = bytes.slice(i, Math.min(bytes.length, i + 180000));
+      if (slice.length > 200) {
+        return `data:image/jpeg;base64,${bytesToBase64(slice)}`;
+      }
+    }
+    if (isPng(bytes, i)) {
+      const slice = bytes.slice(i, Math.min(bytes.length, i + 180000));
+      if (slice.length > 200) {
+        return `data:image/png;base64,${bytesToBase64(slice)}`;
+      }
+    }
+  }
+
+  return null;
+}
 
 function formatTime(millis) {
   if (!millis || millis < 0) return '0:00';
@@ -615,19 +752,44 @@ function CloudBeatApp() {
     if (!track || !track.id) return;
     if (artworkFetchedRef.current.has(track.id)) return;
     artworkFetchedRef.current.add(track.id);
+
+    const saveArt = (uri) => {
+      if (!uri) return;
+      setArtworkMap((prev) => {
+        if (prev[track.id] === uri) return prev;
+        const next = { ...prev, [track.id]: uri };
+        artworkMapRef.current = next;
+        return next;
+      });
+    };
+
     try {
       const info = await MediaLibrary.getAssetInfoAsync(track.id);
-      const candidate =
+      const nativeArt =
         info?.artworkUri ||
         info?.thumbnailUri ||
         info?.albumArt ||
         (info?.localUri && /\.(jpg|jpeg|png|webp)$/i.test(info.localUri) ? info.localUri : null);
-      if (candidate) {
-        setArtworkMap((prev) => {
-          const next = { ...prev, [track.id]: candidate };
-          artworkMapRef.current = next;
-          return next;
-        });
+      if (nativeArt) {
+        saveArt(nativeArt);
+        return;
+      }
+
+      const sourceUri = info?.localUri || track.uri;
+      if (sourceUri && typeof FileSystem.readAsStringAsync === 'function') {
+        const b64Chunk = await FileSystem.readAsStringAsync(sourceUri, {
+          encoding: FileSystem.EncodingType?.Base64 || 'base64',
+          length: 262144,
+          position: 0,
+        }).catch(() => null);
+
+        if (b64Chunk) {
+          const bytes = base64ToBytes(b64Chunk);
+          const embeddedUri = extractEmbeddedCoverDataUri(bytes);
+          if (embeddedUri) {
+            saveArt(embeddedUri);
+          }
+        }
       }
     } catch (e) {}
   };
@@ -682,19 +844,20 @@ function CloudBeatApp() {
 
       if (activeTrack) {
         const art = artworkMapRef.current[activeTrack.id];
+        const sessionTrackId = `${activeTrack.id}_${activeMode.key}`;
         if (
-          (forceReloadTrack || lastLoadedNotifTrackIdRef.current !== activeTrack.id) &&
+          (forceReloadTrack || lastLoadedNotifTrackIdRef.current !== sessionTrackId) &&
           typeof TrackPlayer.load === 'function'
         ) {
           await TrackPlayer.load({
-            id: activeTrack.id,
+            id: sessionTrackId,
             url: activeTrack.uri,
             title: activeTrack.title,
             artist: `CloudBeat • ${activeMode.label}`,
             artwork: art || undefined,
             duration: activeTrack.durationMs ? activeTrack.durationMs / 1000 : 1,
           }).catch(() => {});
-          lastLoadedNotifTrackIdRef.current = activeTrack.id;
+          lastLoadedNotifTrackIdRef.current = sessionTrackId;
         } else if (typeof TrackPlayer.updateMetadataForTrack === 'function') {
           await TrackPlayer.updateMetadataForTrack(0, {
             title: activeTrack.title,
@@ -746,7 +909,7 @@ function CloudBeatApp() {
       await soundRef.current.setRateAsync(activeMode.rate, false);
       setIsPlaying(true);
       isPlayingRef.current = true;
-      await syncNotificationSession(currentTrackRef.current, true, false);
+      await syncNotificationSession(currentTrackRef.current, true, true);
     } catch (e) {
       Alert.alert('Ошибка воспроизведения', e?.message || String(e));
     }
@@ -916,7 +1079,7 @@ function CloudBeatApp() {
       }));
 
       setTracks(list);
-      list.slice(0, 35).forEach((t) => fetchTrackArtwork(t));
+      list.slice(0, 60).forEach((t) => fetchTrackArtwork(t));
 
       const snap = savedSnapshot || savedRestoreRef.current;
       if (snap && (snap.lastTrackId || snap.lastTrackTitle) && list.length > 0) {
@@ -1098,6 +1261,7 @@ function CloudBeatApp() {
       if (soundRef.current) {
         await soundRef.current.unloadAsync().catch(() => {});
         setSound(null);
+        soundRef.current = null;
       }
 
       const { sound: newSound } = await Audio.Sound.createAsync(
@@ -1169,15 +1333,22 @@ function CloudBeatApp() {
   const handleSelectMode = async (nextMode) => {
     setModeKey(nextMode.key);
     modeKeyRef.current = nextMode.key;
-    persistCurrentSnapshot({ modeKey: nextMode.key });
-    if (soundRef.current) {
+    persistCurrentSnapshot({ modeKey: nextMode.key, positionMs: 0 });
+
+    const activeTrack = currentTrackRef.current;
+    if (activeTrack) {
+      lastLoadedNotifTrackIdRef.current = null;
+      await playFromQueue(
+        currentIndexRef.current >= 0 ? currentIndexRef.current : 0,
+        queueRef.current.length > 0 ? queueRef.current : [activeTrack],
+        queueSourceRef.current,
+        0
+      );
+    } else if (soundRef.current) {
       try {
         await soundRef.current.setRateAsync(nextMode.rate, false);
-      } catch (e) {
-        Alert.alert('Ошибка режима', e?.message || String(e));
-      }
+      } catch (e) {}
     }
-    await syncNotificationSession(currentTrackRef.current, isPlayingRef.current, false);
   };
 
   const toggleRepeat = () => {
@@ -2577,18 +2748,12 @@ function CloudBeatApp() {
         </View>
       </Modal>
 
-      <View style={styles.tabBarWrap}>
-        {BlurView ? (
-          <BlurView
-            intensity={80}
-            tint="dark"
-            experimentalBlurMethod="dimezisBlurView"
-            style={[StyleSheet.absoluteFill, { backgroundColor: COLORS.tabBg }]}
-          />
-        ) : (
-          <View style={[StyleSheet.absoluteFill, { backgroundColor: COLORS.tabBg }]} />
-        )}
-
+      <View
+        style={[
+          styles.tabBarWrap,
+          { backgroundColor: COLORS.tabBg, borderTopColor: COLORS.border },
+        ]}
+      >
         <TouchableOpacity onPress={() => setTab('home')} style={styles.tabItem}>
           <Ionicons
             name="flash-outline"
@@ -3156,11 +3321,11 @@ const styles = StyleSheet.create({
   },
   tabBarWrap: {
     flexDirection: 'row',
+    borderTopWidth: 1,
     paddingTop: 12,
     paddingBottom: 10,
     minHeight: 54,
     alignItems: 'center',
-    overflow: 'hidden',
   },
   tabItem: {
     flex: 1,
