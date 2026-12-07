@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { Component, useState, useEffect, useRef, useCallback } from 'react';
 import {
   StyleSheet,
   Text,
@@ -144,6 +144,11 @@ function formatTime(millis) {
   return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
 }
 
+function isImageUri(uri) {
+  if (!uri || typeof uri !== 'string') return false;
+  return /\.(jpg|jpeg|png|webp|gif)(\?.*)?$/i.test(uri) || uri.startsWith('data:image/');
+}
+
 async function readPersistedState() {
   try {
     const raw = await AsyncStorage.getItem(STORAGE_KEY);
@@ -179,7 +184,44 @@ async function writePersistedState(payload) {
   } catch (e) {}
 }
 
-export default function App() {
+class RootErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+
+  static getDerivedStateFromError(error) {
+    return {
+      hasError: true,
+      message: error?.message || String(error || 'Неизвестная ошибка'),
+    };
+  }
+
+  componentDidCatch() {}
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <SafeAreaView style={styles.errorScreen}>
+          <StatusBar barStyle="light-content" backgroundColor="#060A08" />
+          <Text style={styles.errorTitle}>Ошибка запуска CloudBeat Player</Text>
+          <ScrollView style={styles.errorBox}>
+            <Text style={styles.errorMessage}>{this.state.message}</Text>
+          </ScrollView>
+          <TouchableOpacity
+            style={styles.errorRetryBtn}
+            onPress={() => this.setState({ hasError: false, message: '' })}
+          >
+            <Text style={styles.errorRetryText}>Перезапустить экран</Text>
+          </TouchableOpacity>
+        </SafeAreaView>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function CloudBeatApp() {
   const [tab, setTab] = useState('home');
   const [paletteKey, setPaletteKey] = useState('lime');
   const paletteKeyRef = useRef('lime');
@@ -191,6 +233,7 @@ export default function App() {
 
   const [tracks, setTracks] = useState([]);
   const [artworkMap, setArtworkMap] = useState({});
+  const artworkMapRef = useRef({});
   const artworkFetchedRef = useRef(new Set());
   const [loadingTracks, setLoadingTracks] = useState(false);
   const [permissionDenied, setPermissionDenied] = useState(false);
@@ -356,14 +399,20 @@ export default function App() {
     positionRef.current = position;
   }, [position]);
 
+  useEffect(() => {
+    artworkMapRef.current = artworkMap;
+  }, [artworkMap]);
+
   const persistCurrentSnapshot = (override = {}) => {
     if (!hydratedRef.current) return;
     const activeTrack = override.track !== undefined ? override.track : currentTrackRef.current;
     const activeQueue = override.queue ?? queueRef.current;
+    const activeArtwork = override.artworkMap ?? artworkMapRef.current;
     writePersistedState({
       paletteKey: override.paletteKey ?? paletteKeyRef.current,
       modeKey: override.modeKey ?? modeKeyRef.current,
       playlists: override.playlists ?? playlistsRef.current,
+      artworkMap: activeArtwork,
       lastTrackId: activeTrack ? activeTrack.id : null,
       lastTrackTitle: activeTrack ? activeTrack.title : null,
       lastTrackUri: activeTrack ? activeTrack.uri : null,
@@ -418,7 +467,7 @@ export default function App() {
     setSleepModalVisible(false);
   };
 
-  const fetchTrackArtwork = async (track) => {
+  const fetchTrackArtwork = useCallback(async (track) => {
     if (!track || !track.id) return;
     if (artworkFetchedRef.current.has(track.id)) return;
     artworkFetchedRef.current.add(track.id);
@@ -427,12 +476,20 @@ export default function App() {
       const candidate =
         info?.artworkUri ||
         info?.thumbnailUri ||
-        (info?.localUri && /\.(jpg|jpeg|png|webp)$/i.test(info.localUri) ? info.localUri : null);
+        (isImageUri(info?.localUri) ? info.localUri : null) ||
+        (isImageUri(info?.uri) ? info.uri : null);
+
       if (candidate) {
-        setArtworkMap((prev) => ({ ...prev, [track.id]: candidate }));
+        setArtworkMap((prev) => {
+          if (prev[track.id] === candidate) return prev;
+          const next = { ...prev, [track.id]: candidate };
+          artworkMapRef.current = next;
+          persistCurrentSnapshot({ artworkMap: next });
+          return next;
+        });
       }
     } catch (e) {}
-  };
+  }, []);
 
   const ensureNotificationSetup = async () => {
     if (!TrackPlayer) return false;
@@ -481,7 +538,7 @@ export default function App() {
       if (!ok) return;
       const activeTrack = track || currentTrackRef.current;
       if (activeTrack && typeof TrackPlayer.load === 'function') {
-        const art = artworkMap[activeTrack.id];
+        const art = artworkMapRef.current[activeTrack.id];
         await TrackPlayer.load({
           id: activeTrack.id,
           url: activeTrack.uri,
@@ -686,10 +743,6 @@ export default function App() {
       if (!perm.granted) {
         setPermissionDenied(true);
         setLoadingTracks(false);
-        Alert.alert(
-          'Нет доступа к музыке',
-          'Разрешите доступ к аудиофайлам в настройках приложения, чтобы загрузить треки.'
-        );
         return;
       }
 
@@ -707,7 +760,9 @@ export default function App() {
       }));
 
       setTracks(list);
-      list.slice(0, 25).forEach((t) => fetchTrackArtwork(t));
+      list.slice(0, 30).forEach((t) => {
+        fetchTrackArtwork(t);
+      });
 
       const snap = savedSnapshot || savedRestoreRef.current;
       if (snap && (snap.lastTrackId || snap.lastTrackTitle) && list.length > 0) {
@@ -755,7 +810,7 @@ export default function App() {
         queueSourceRef.current = 'Все треки';
       }
     } catch (e) {
-      Alert.alert('Ошибка загрузки треков', e.message);
+      Alert.alert('Ошибка загрузки треков', e?.message || String(e));
     }
     setLoadingTracks(false);
   };
@@ -763,41 +818,50 @@ export default function App() {
   useEffect(() => {
     let mounted = true;
     (async () => {
-      await Audio.setAudioModeAsync({
-        allowsRecordingIOS: false,
-        staysActiveInBackground: true,
-        playsInSilentModeIOS: true,
-        shouldDuckAndroid: true,
-      }).catch(() => {});
-      await ensureNotificationSetup().catch(() => {});
+      try {
+        await Audio.setAudioModeAsync({
+          allowsRecordingIOS: false,
+          staysActiveInBackground: true,
+          playsInSilentModeIOS: true,
+          shouldDuckAndroid: true,
+        }).catch(() => {});
+        await ensureNotificationSetup().catch(() => {});
 
-      const saved = await readPersistedState();
-      if (!mounted) return;
-      if (saved) {
-        savedRestoreRef.current = saved;
-        if (saved.paletteKey) {
-          setPaletteKey(saved.paletteKey);
-          paletteKeyRef.current = saved.paletteKey;
+        const saved = await readPersistedState();
+        if (!mounted) return;
+        if (saved) {
+          savedRestoreRef.current = saved;
+          if (saved.paletteKey) {
+            setPaletteKey(saved.paletteKey);
+            paletteKeyRef.current = saved.paletteKey;
+          }
+          if (saved.modeKey) {
+            setModeKey(saved.modeKey);
+            modeKeyRef.current = saved.modeKey;
+          }
+          if (Array.isArray(saved.playlists) && saved.playlists.length > 0) {
+            setPlaylists(saved.playlists);
+            playlistsRef.current = saved.playlists;
+          }
+          if (saved.artworkMap && typeof saved.artworkMap === 'object') {
+            setArtworkMap(saved.artworkMap);
+            artworkMapRef.current = saved.artworkMap;
+          }
+          if (typeof saved.isRepeat === 'boolean') {
+            setIsRepeat(saved.isRepeat);
+            isRepeatRef.current = saved.isRepeat;
+          }
+          if (typeof saved.isShuffle === 'boolean') {
+            setIsShuffle(saved.isShuffle);
+            isShuffleRef.current = saved.isShuffle;
+          }
         }
-        if (saved.modeKey) {
-          setModeKey(saved.modeKey);
-          modeKeyRef.current = saved.modeKey;
-        }
-        if (Array.isArray(saved.playlists) && saved.playlists.length > 0) {
-          setPlaylists(saved.playlists);
-          playlistsRef.current = saved.playlists;
-        }
-        if (typeof saved.isRepeat === 'boolean') {
-          setIsRepeat(saved.isRepeat);
-          isRepeatRef.current = saved.isRepeat;
-        }
-        if (typeof saved.isShuffle === 'boolean') {
-          setIsShuffle(saved.isShuffle);
-          isShuffleRef.current = saved.isShuffle;
-        }
+        hydratedRef.current = true;
+        await loadLocalTracks(saved);
+      } catch (e) {
+        hydratedRef.current = true;
+        setLoadingTracks(false);
       }
-      hydratedRef.current = true;
-      await loadLocalTracks(saved);
     })();
     return () => {
       mounted = false;
@@ -1079,6 +1143,14 @@ export default function App() {
           source={{ uri }}
           style={{ width: size, height: size, borderRadius: radius }}
           resizeMode="cover"
+          onError={() => {
+            setArtworkMap((prev) => {
+              const next = { ...prev };
+              delete next[track.id];
+              artworkMapRef.current = next;
+              return next;
+            });
+          }}
         />
       );
     }
@@ -1089,6 +1161,8 @@ export default function App() {
           height: size,
           borderRadius: radius,
           backgroundColor: COLORS.accentSoft,
+          borderWidth: 1,
+          borderColor: COLORS.border,
           justifyContent: 'center',
           alignItems: 'center',
         }}
@@ -2386,8 +2460,51 @@ export default function App() {
   );
 }
 
+export default function App() {
+  return (
+    <RootErrorBoundary>
+      <CloudBeatApp />
+    </RootErrorBoundary>
+  );
+}
+
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  errorScreen: {
+    flex: 1,
+    backgroundColor: '#060A08',
+    padding: 20,
+    justifyContent: 'center',
+  },
+  errorTitle: {
+    color: '#FF6B6B',
+    fontSize: 20,
+    fontWeight: '700',
+    marginBottom: 12,
+  },
+  errorBox: {
+    maxHeight: 240,
+    backgroundColor: '#121815',
+    borderRadius: 12,
+    padding: 14,
+    marginBottom: 16,
+  },
+  errorMessage: {
+    color: '#EDF5EF',
+    fontSize: 13,
+    lineHeight: 20,
+  },
+  errorRetryBtn: {
+    backgroundColor: '#6ED385',
+    paddingVertical: 14,
+    borderRadius: 12,
+    alignItems: 'center',
+  },
+  errorRetryText: {
+    color: '#07140A',
+    fontSize: 15,
+    fontWeight: '700',
+  },
   ambientOrb: {
     position: 'absolute',
     width: 280,
