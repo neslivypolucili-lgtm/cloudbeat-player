@@ -32,19 +32,13 @@ jobs:
       - name: Generate native Android project
         run: npx expo prebuild --platform android --non-interactive
 
-      - name: Create JS bundle
-        run: |
-          mkdir -p android/app/src/main/assets android/app/src/main/res
-          npx expo export:embed --platform android --dev false --bundle-output android/app/src/main/assets/index.android.bundle --assets-dest android/app/src/main/res
-
-      - name: Build debug APK with Gradle
+      - name: Build release APK with Gradle
         run: |
           cd android
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleRelease --no-daemon
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: cloudbeat-apk-${{ github.run_number }}
-          path: android/app/build/outputs/apk/debug/*.apk
-          
+          path: android/app/build/outputs/apk/release/*.apk
