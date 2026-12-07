@@ -504,10 +504,6 @@ function CloudBeatApp() {
 
   const [position, setPosition] = useState(0);
   const positionRef = useRef(0);
-  const [displayPosition, setDisplayPosition] = useState(0);
-  const lastStatusPosRef = useRef(0);
-  const lastStatusTimeRef = useRef(Date.now());
-  const rafRef = useRef(null);
 
   const [duration, setDuration] = useState(0);
   const durationRef = useRef(0);
@@ -527,37 +523,6 @@ function CloudBeatApp() {
   useEffect(() => {
     isSeekingRef.current = isSeeking;
   }, [isSeeking]);
-
-  useEffect(() => {
-    if (!isPlaying || isSeeking || duration <= 0) {
-      setDisplayPosition(position);
-      if (rafRef.current) {
-        cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
-      }
-      return;
-    }
-
-    const rate = currentMode.rate || 1.0;
-    const step = () => {
-      if (!isPlayingRef.current || isSeekingRef.current) return;
-      const elapsed = Math.max(0, Date.now() - lastStatusTimeRef.current);
-      const interpolated = Math.min(
-        durationRef.current || duration,
-        lastStatusPosRef.current + elapsed * rate
-      );
-      setDisplayPosition(interpolated);
-      rafRef.current = requestAnimationFrame(step);
-    };
-
-    rafRef.current = requestAnimationFrame(step);
-    return () => {
-      if (rafRef.current) {
-        cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
-      }
-    };
-  }, [isPlaying, isSeeking, duration, currentMode.rate, position]);
 
   useEffect(() => {
     tracksRef.current = tracks;
@@ -853,8 +818,6 @@ function CloudBeatApp() {
         persistCurrentSnapshot({ positionMs: positionRef.current });
         AsyncStorage.setItem(ARTWORK_CACHE_KEY, JSON.stringify(artworkIndexRef.current)).catch(() => {});
       } else if (nextState === 'active') {
-        lastStatusTimeRef.current = Date.now();
-        lastStatusPosRef.current = positionRef.current;
         startPulseAnimations();
       }
     });
@@ -983,6 +946,9 @@ function CloudBeatApp() {
       await TrackPlayer.setupPlayer({
         autoHandleInterruptions: false,
       });
+      if (typeof TrackPlayer.pause === 'function') {
+        await TrackPlayer.pause().catch(() => {});
+      }
       if (TP_Capability) {
         await TrackPlayer.updateOptions({
           capabilities: [
@@ -1021,7 +987,7 @@ function CloudBeatApp() {
   const syncNotificationProgress = async (posMs, durMs) => {
     if (!TrackPlayer || !notifReadyRef.current) return;
     const now = Date.now();
-    if (now - lastNotifProgressSyncRef.current < 900) return;
+    if (now - lastNotifProgressSyncRef.current < 1000) return;
     lastNotifProgressSyncRef.current = now;
     try {
       if (typeof TrackPlayer.seekTo === 'function' && typeof posMs === 'number') {
@@ -1092,9 +1058,8 @@ function CloudBeatApp() {
         await TrackPlayer.seekTo(Math.max(0, resolvedPosMs / 1000)).catch(() => {});
       }
 
-      if (playing && typeof TrackPlayer.play === 'function') {
-        await TrackPlayer.play().catch(() => {});
-      } else if (!playing && typeof TrackPlayer.pause === 'function') {
+      // Не вызываем TrackPlayer.play(), чтобы TrackPlayer не запускал параллельный аудиопоток поверх expo-av
+      if (typeof TrackPlayer.pause === 'function') {
         await TrackPlayer.pause().catch(() => {});
       }
 
@@ -1129,10 +1094,7 @@ function CloudBeatApp() {
       const status = await currentSnd.getStatusAsync().catch(() => null);
       if (status && status.isLoaded && typeof status.positionMillis === 'number') {
         positionRef.current = status.positionMillis;
-        lastStatusPosRef.current = status.positionMillis;
-        lastStatusTimeRef.current = Date.now();
         setPosition(status.positionMillis);
-        setDisplayPosition(status.positionMillis);
       }
       await currentSnd.pauseAsync().catch(() => {});
     }
@@ -1149,6 +1111,7 @@ function CloudBeatApp() {
   };
 
   const resumePlayback = async () => {
+    if (playbackBusyRef.current) return;
     const activeMode = MODES.find((m) => m.key === modeKeyRef.current) || MODES[0];
     try {
       if (!soundRef.current) {
@@ -1164,8 +1127,6 @@ function CloudBeatApp() {
       }
       const status = await soundRef.current.getStatusAsync().catch(() => null);
       if (status && status.isLoaded) {
-        lastStatusPosRef.current = status.positionMillis || positionRef.current || 0;
-        lastStatusTimeRef.current = Date.now();
         if (!status.isPlaying) {
           await soundRef.current.setRateAsync(activeMode.rate, false).catch(() => {});
           await soundRef.current.playAsync().catch(() => {});
@@ -1229,6 +1190,7 @@ function CloudBeatApp() {
   };
 
   const playNextTrack = () => {
+    if (playbackBusyRef.current) return;
     const q = queueRef.current;
     if (!q || q.length === 0) return;
     const nextIdx = getNextIndex(q, currentIndexRef.current);
@@ -1238,6 +1200,7 @@ function CloudBeatApp() {
   };
 
   const playPrevTrack = () => {
+    if (playbackBusyRef.current) return;
     const q = queueRef.current;
     if (!q || q.length === 0) return;
     const prevIdx = currentIndexRef.current - 1 >= 0 ? currentIndexRef.current - 1 : q.length - 1;
@@ -1247,10 +1210,7 @@ function CloudBeatApp() {
   const seekFromRemoteSeconds = async (sec) => {
     const ms = Math.max(0, Math.floor(sec * 1000));
     setPosition(ms);
-    setDisplayPosition(ms);
     positionRef.current = ms;
-    lastStatusPosRef.current = ms;
-    lastStatusTimeRef.current = Date.now();
     if (soundRef.current) {
       await soundRef.current.setPositionAsync(ms).catch(() => {});
     }
@@ -1425,10 +1385,7 @@ function CloudBeatApp() {
           setQueueSourceLabel(label);
           queueSourceRef.current = label;
           setPosition(savedPos);
-          setDisplayPosition(savedPos);
           positionRef.current = savedPos;
-          lastStatusPosRef.current = savedPos;
-          lastStatusTimeRef.current = Date.now();
           const dur = restoredTrack.durationMs || 0;
           setDuration(dur);
           durationRef.current = dur;
@@ -1552,11 +1509,8 @@ function CloudBeatApp() {
 
     if (!isSeekingRef.current) {
       const pos = status.positionMillis || 0;
-      lastStatusPosRef.current = pos;
-      lastStatusTimeRef.current = Date.now();
       positionRef.current = pos;
       setPosition(pos);
-      setDisplayPosition(pos);
 
       if (status.isPlaying) {
         syncNotificationProgress(pos, dur);
@@ -1607,6 +1561,11 @@ function CloudBeatApp() {
       const initialPos = startPositionMs > 0 ? startPositionMs : 0;
       const nextRecent = recordRecentTrack(track.id);
 
+      // Останавливаем и выгружаем предыдущий звук до обновления состояния и запуска нового потока
+      await unloadActiveSound();
+
+      if (sessionId !== playbackSessionSeqRef.current) return;
+
       currentTrackRef.current = track;
       setQueue(targetQueue);
       queueRef.current = targetQueue;
@@ -1615,10 +1574,7 @@ function CloudBeatApp() {
       setCurrentIndex(index);
       currentIndexRef.current = index;
       setPosition(initialPos);
-      setDisplayPosition(initialPos);
       positionRef.current = initialPos;
-      lastStatusPosRef.current = initialPos;
-      lastStatusTimeRef.current = Date.now();
       const initialDur = track.durationMs || 0;
       setDuration(initialDur);
       durationRef.current = initialDur;
@@ -1633,10 +1589,6 @@ function CloudBeatApp() {
         shouldDuckAndroid: true,
       }).catch(() => {});
 
-      await unloadActiveSound();
-
-      if (sessionId !== playbackSessionSeqRef.current) return;
-
       const { sound: newSound } = await Audio.Sound.createAsync(
         { uri: track.uri },
         {
@@ -1644,12 +1596,13 @@ function CloudBeatApp() {
           positionMillis: initialPos,
           rate: activeMode.rate,
           shouldCorrectPitch: false,
-          progressUpdateIntervalMillis: 100,
+          progressUpdateIntervalMillis: 400,
         },
         onPlaybackStatusUpdate
       );
 
       if (sessionId !== playbackSessionSeqRef.current) {
+        await newSound.stopAsync().catch(() => {});
         await newSound.unloadAsync().catch(() => {});
         return;
       }
@@ -1662,7 +1615,6 @@ function CloudBeatApp() {
       soundRef.current = newSound;
       setIsPlaying(true);
       isPlayingRef.current = true;
-      lastStatusTimeRef.current = Date.now();
       lastSavedTickRef.current = Date.now();
       persistCurrentSnapshot({
         track,
@@ -1690,10 +1642,7 @@ function CloudBeatApp() {
       const target = Math.max(0, Math.min(maxPos, (status.positionMillis || 0) + deltaSec * 1000));
       await soundRef.current.setPositionAsync(target);
       setPosition(target);
-      setDisplayPosition(target);
       positionRef.current = target;
-      lastStatusPosRef.current = target;
-      lastStatusTimeRef.current = Date.now();
       persistCurrentSnapshot({ positionMs: target });
       await syncNotificationSession(
         currentTrackRef.current,
@@ -1711,10 +1660,7 @@ function CloudBeatApp() {
     setIsSeeking(false);
     isSeekingRef.current = false;
     setPosition(valueMs);
-    setDisplayPosition(valueMs);
     positionRef.current = valueMs;
-    lastStatusPosRef.current = valueMs;
-    lastStatusTimeRef.current = Date.now();
     if (soundRef.current) {
       try {
         await soundRef.current.setPositionAsync(valueMs);
@@ -2035,7 +1981,7 @@ function CloudBeatApp() {
                   {isPlaying
                     ? 'Сейчас играет'
                     : currentTrack
-                    ? `Продолжить с ${formatTime(displayPosition)}`
+                    ? `Продолжить с ${formatTime(position)}`
                     : 'Готов к запуску'}
                 </Text>
                 <Text style={[styles.heroTitle, { color: COLORS.text }]} numberOfLines={1}>
@@ -2043,7 +1989,7 @@ function CloudBeatApp() {
                 </Text>
                 <Text style={[styles.heroSub, { color: COLORS.accent }]}>
                   {currentTrack
-                    ? `${currentMode.label} (${currentMode.rate}x) • ${formatTime(displayPosition)} / ${formatTime(duration)}`
+                    ? `${currentMode.label} (${currentMode.rate}x) • ${formatTime(position)} / ${formatTime(duration)}`
                     : `Найдено треков: ${tracks.length}`}
                 </Text>
               </View>
@@ -2587,7 +2533,7 @@ function CloudBeatApp() {
                   {currentTrack.title}
                 </Text>
                 <Text style={[styles.miniSub, { color: COLORS.textMuted }]}>
-                  {currentMode.label} • {formatTime(displayPosition)}
+                  {currentMode.label} • {formatTime(position)}
                 </Text>
               </View>
             </TouchableOpacity>
@@ -2821,7 +2767,7 @@ function CloudBeatApp() {
                     style={styles.slider}
                     minimumValue={0}
                     maximumValue={duration > 0 ? duration : 1}
-                    value={Math.min(displayPosition, duration > 0 ? duration : 1)}
+                    value={Math.min(position, duration > 0 ? duration : 1)}
                     minimumTrackTintColor={COLORS.accent}
                     maximumTrackTintColor={COLORS.border}
                     thumbTintColor={COLORS.accentBright}
@@ -2830,14 +2776,13 @@ function CloudBeatApp() {
                       isSeekingRef.current = true;
                     }}
                     onValueChange={(val) => {
-                      setDisplayPosition(val);
                       setPosition(val);
                     }}
                     onSlidingComplete={handleSeekComplete}
                   />
                   <View style={styles.timeRow}>
                     <Text style={[styles.timeText, { color: COLORS.textMuted }]}>
-                      {formatTime(displayPosition)}
+                      {formatTime(position)}
                     </Text>
                     <Text style={[styles.timeText, { color: COLORS.textMuted }]}>
                       {formatTime(duration)}
