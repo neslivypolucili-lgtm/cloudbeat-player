@@ -25,19 +25,6 @@ import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system';
 
-let TrackPlayer = null;
-let TP_Capability = null;
-let TP_Event = null;
-let TP_State = null;
-try {
-  const tp = require('react-native-track-player');
-  TrackPlayer = tp.default || tp;
-  TP_Capability = tp.Capability;
-  TP_Event = tp.Event;
-  TP_State = tp.State;
-} catch (e) {
-  TrackPlayer = null;
-}
 
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 const STORAGE_KEY = '@cloudbeat_state_v3';
@@ -271,7 +258,8 @@ function CloudBeatApp() {
   const [sleepRemainingSec, setSleepRemainingSec] = useState(0);
   const [sleepModalVisible, setSleepModalVisible] = useState(false);
 
-  const notifReadyRef = useRef(false);
+  const playRequestIdRef = useRef(0);
+  const isSeekingRef = useRef(false);
   const currentTrackRef = useRef(null);
   const savedRestoreRef = useRef(null);
   const hydratedRef = useRef(false);
@@ -280,7 +268,6 @@ function CloudBeatApp() {
   const [position, setPosition] = useState(0);
   const positionRef = useRef(0);
   const [duration, setDuration] = useState(0);
-  const [isSeeking, setIsSeeking] = useState(false);
 
   const shimmerAnim = useRef(new Animated.Value(0)).current;
   const orbAnim = useRef(new Animated.Value(0)).current;
@@ -491,71 +478,6 @@ function CloudBeatApp() {
     } catch (e) {}
   }, []);
 
-  const ensureNotificationSetup = async () => {
-    if (!TrackPlayer) return false;
-    if (notifReadyRef.current) return true;
-    try {
-      await TrackPlayer.setupPlayer({
-        autoHandleInterruptions: false,
-      });
-      if (TP_Capability) {
-        await TrackPlayer.updateOptions({
-          capabilities: [
-            TP_Capability.Play,
-            TP_Capability.Pause,
-            TP_Capability.SkipToNext,
-            TP_Capability.SkipToPrevious,
-            TP_Capability.SeekTo,
-          ],
-          compactCapabilities: [
-            TP_Capability.Play,
-            TP_Capability.Pause,
-            TP_Capability.SkipToNext,
-          ],
-          notificationCapabilities: [
-            TP_Capability.Play,
-            TP_Capability.Pause,
-            TP_Capability.SkipToNext,
-            TP_Capability.SkipToPrevious,
-          ],
-        });
-      }
-      notifReadyRef.current = true;
-      return true;
-    } catch (e) {
-      if (String(e?.message || '').includes('already been initialized')) {
-        notifReadyRef.current = true;
-        return true;
-      }
-      return false;
-    }
-  };
-
-  const syncNotificationSession = async (track, playing) => {
-    if (!TrackPlayer) return;
-    try {
-      const ok = await ensureNotificationSetup();
-      if (!ok) return;
-      const activeTrack = track || currentTrackRef.current;
-      if (activeTrack && typeof TrackPlayer.load === 'function') {
-        const art = artworkMapRef.current[activeTrack.id];
-        await TrackPlayer.load({
-          id: activeTrack.id,
-          url: activeTrack.uri,
-          title: activeTrack.title,
-          artist: `CloudBeat • ${currentMode.label}`,
-          artwork: art || undefined,
-          duration: activeTrack.durationMs ? activeTrack.durationMs / 1000 : undefined,
-        }).catch(() => {});
-      }
-      if (TP_State && typeof TrackPlayer.setPlaybackState === 'function') {
-        await TrackPlayer.setPlaybackState({
-          state: playing ? TP_State.Playing : TP_State.Paused,
-        }).catch(() => {});
-      }
-    } catch (e) {}
-  };
-
   const pausePlayback = async () => {
     try {
       if (soundRef.current) {
@@ -569,7 +491,6 @@ function CloudBeatApp() {
       setIsPlaying(false);
       isPlayingRef.current = false;
       persistCurrentSnapshot({ positionMs: positionRef.current });
-      await syncNotificationSession(currentTrackRef.current, false);
     } catch (e) {}
   };
 
@@ -590,7 +511,6 @@ function CloudBeatApp() {
       await soundRef.current.setRateAsync(activeMode.rate, false);
       setIsPlaying(true);
       isPlayingRef.current = true;
-      await syncNotificationSession(currentTrackRef.current, true);
     } catch (e) {
       Alert.alert('Ошибка воспроизведения', e.message);
     }
@@ -694,40 +614,8 @@ function CloudBeatApp() {
   };
 
   useEffect(() => {
-    if (!TrackPlayer || !TP_Event) return;
-    const subs = [
-      TrackPlayer.addEventListener(TP_Event.RemotePlay, () => {
-        resumePlayback();
-      }),
-      TrackPlayer.addEventListener(TP_Event.RemotePause, () => {
-        pausePlayback();
-      }),
-      TrackPlayer.addEventListener(TP_Event.RemoteStop, () => {
-        pausePlayback();
-      }),
-      TrackPlayer.addEventListener(TP_Event.RemoteNext, () => {
-        playNextTrack();
-      }),
-      TrackPlayer.addEventListener(TP_Event.RemotePrevious, () => {
-        playPrevTrack();
-      }),
-      TrackPlayer.addEventListener(TP_Event.RemoteSeek, async (event) => {
-        if (soundRef.current && typeof event.position === 'number') {
-          const ms = Math.max(0, Math.floor(event.position * 1000));
-          await soundRef.current.setPositionAsync(ms).catch(() => {});
-          setPosition(ms);
-          positionRef.current = ms;
-          persistCurrentSnapshot({ positionMs: ms });
-        }
-      }),
-    ];
     return () => {
-      subs.forEach((s) => s && s.remove && s.remove());
-    };
-  }, []);
-
-  useEffect(() => {
-    return () => {
+      playRequestIdRef.current += 1;
       persistCurrentSnapshot({ positionMs: positionRef.current });
       if (soundRef.current) {
         soundRef.current.unloadAsync().catch(() => {});
@@ -739,20 +627,33 @@ function CloudBeatApp() {
     setLoadingTracks(true);
     setPermissionDenied(false);
     try {
-      const perm = await MediaLibrary.requestPermissionsAsync();
+      const perm = await MediaLibrary.requestPermissionsAsync(false, ['audio']);
       if (!perm.granted) {
         setPermissionDenied(true);
         setLoadingTracks(false);
         return;
       }
 
-      const media = await MediaLibrary.getAssetsAsync({
+      const allAssets = [];
+      let page = await MediaLibrary.getAssetsAsync({
         mediaType: MediaLibrary.MediaType.audio,
         first: 500,
         sortBy: [MediaLibrary.SortBy.default],
       });
+      allAssets.push(...(page.assets || []));
+      // Continue through the device library instead of silently hiding everything after item 500.
+      while (page.hasNextPage && page.endCursor) {
+        page = await MediaLibrary.getAssetsAsync({
+          mediaType: MediaLibrary.MediaType.audio,
+          first: 500,
+          after: page.endCursor,
+          sortBy: [MediaLibrary.SortBy.default],
+        });
+        if (!page.assets || page.assets.length === 0) break;
+        allAssets.push(...page.assets);
+      }
 
-      const list = (media.assets || []).map((asset) => ({
+      const list = allAssets.map((asset) => ({
         id: asset.id,
         title: (asset.filename || 'Без названия').replace(/\.[^/.]+$/, ''),
         uri: asset.uri,
@@ -825,7 +726,6 @@ function CloudBeatApp() {
           playsInSilentModeIOS: true,
           shouldDuckAndroid: true,
         }).catch(() => {});
-        await ensureNotificationSetup().catch(() => {});
 
         const saved = await readPersistedState();
         if (!mounted) return;
@@ -873,7 +773,7 @@ function CloudBeatApp() {
     setIsPlaying(status.isPlaying);
     isPlayingRef.current = status.isPlaying;
     setDuration(status.durationMillis || 0);
-    if (!isSeeking) {
+    if (!isSeekingRef.current) {
       const pos = status.positionMillis || 0;
       setPosition(pos);
       positionRef.current = pos;
@@ -910,6 +810,7 @@ function CloudBeatApp() {
     if (!targetQueue || index < 0 || index >= targetQueue.length) return;
 
     const track = targetQueue[index];
+    const requestId = ++playRequestIdRef.current;
     const activeMode = MODES.find((m) => m.key === modeKeyRef.current) || MODES[0];
     const resolvedSource = sourceLabel || queueSourceRef.current || 'Все треки';
     const initialPos = startPositionMs > 0 ? startPositionMs : 0;
@@ -934,10 +835,13 @@ function CloudBeatApp() {
         shouldDuckAndroid: true,
       }).catch(() => {});
 
-      if (soundRef.current) {
-        await soundRef.current.unloadAsync().catch(() => {});
-        setSound(null);
+      const previousSound = soundRef.current;
+      soundRef.current = null;
+      setSound(null);
+      if (previousSound) {
+        await previousSound.unloadAsync().catch(() => {});
       }
+      if (requestId !== playRequestIdRef.current) return;
 
       const { sound: newSound } = await Audio.Sound.createAsync(
         { uri: track.uri },
@@ -948,13 +852,24 @@ function CloudBeatApp() {
           shouldCorrectPitch: false,
           progressUpdateIntervalMillis: 500,
         },
-        onPlaybackStatusUpdate
+        (status) => {
+          if (requestId === playRequestIdRef.current) onPlaybackStatusUpdate(status);
+        }
       );
+
+      if (requestId !== playRequestIdRef.current) {
+        await newSound.unloadAsync().catch(() => {});
+        return;
+      }
 
       if (initialPos > 0) {
         await newSound.setPositionAsync(initialPos).catch(() => {});
       }
       await newSound.setRateAsync(activeMode.rate, false).catch(() => {});
+      if (requestId !== playRequestIdRef.current) {
+        await newSound.unloadAsync().catch(() => {});
+        return;
+      }
       setSound(newSound);
       soundRef.current = newSound;
       setIsPlaying(true);
@@ -966,9 +881,12 @@ function CloudBeatApp() {
         sourceLabel: resolvedSource,
         positionMs: initialPos,
       });
-      await syncNotificationSession(track, true);
     } catch (e) {
-      Alert.alert('Ошибка воспроизведения', e.message);
+      if (requestId === playRequestIdRef.current) {
+        setIsPlaying(false);
+        isPlayingRef.current = false;
+        Alert.alert('Ошибка воспроизведения', e?.message || String(e));
+      }
     }
   };
 
@@ -989,7 +907,7 @@ function CloudBeatApp() {
   };
 
   const handleSeekComplete = async (valueMs) => {
-    setIsSeeking(false);
+    isSeekingRef.current = false;
     setPosition(valueMs);
     positionRef.current = valueMs;
     if (soundRef.current) {
@@ -1015,7 +933,6 @@ function CloudBeatApp() {
         Alert.alert('Ошибка режима', e.message);
       }
     }
-    await syncNotificationSession(currentTrackRef.current, isPlayingRef.current);
   };
 
   const toggleRepeat = () => {
@@ -2042,7 +1959,7 @@ function CloudBeatApp() {
                     minimumTrackTintColor={COLORS.accent}
                     maximumTrackTintColor={COLORS.border}
                     thumbTintColor={COLORS.accentBright}
-                    onSlidingStart={() => setIsSeeking(true)}
+                    onSlidingStart={() => { isSeekingRef.current = true; }}
                     onValueChange={(val) => setPosition(val)}
                     onSlidingComplete={handleSeekComplete}
                   />
