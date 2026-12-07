@@ -30,6 +30,9 @@ jobs:
       - name: Generate native Android project
         run: npx expo prebuild --platform android --non-interactive
 
+      - name: Bundle JS and assets for Android
+        run: npx expo export:embed --platform android --dev false
+
       - name: Build debug APK with Gradle
         run: |
           cd android
