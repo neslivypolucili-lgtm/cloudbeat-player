@@ -27,7 +27,7 @@ jobs:
       - name: Install dependencies
         run: |
           npm install
-          npx expo install expo-asset
+          npx expo install expo-asset expo-font
 
       - name: Generate native Android project
         run: npx expo prebuild --platform android --non-interactive
