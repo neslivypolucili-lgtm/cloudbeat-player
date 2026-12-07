@@ -45,8 +45,8 @@ try {
 const remoteController = {
   play: async () => {},
   pause: async () => {},
-  next: async () => {},
-  prev: async () => {},
+  next: () => {},
+  prev: () => {},
   seek: async (_sec) => {},
 };
 
@@ -63,10 +63,18 @@ if (TrackPlayer && typeof TrackPlayer.registerPlaybackService === 'function') {
       remoteController.pause().catch(() => {});
     });
     TrackPlayer.addEventListener(TP_Event.RemoteNext, () => {
-      remoteController.next().catch(() => {});
+      setTimeout(() => {
+        try {
+          remoteController.next();
+        } catch (e) {}
+      }, 0);
     });
     TrackPlayer.addEventListener(TP_Event.RemotePrevious, () => {
-      remoteController.prev().catch(() => {});
+      setTimeout(() => {
+        try {
+          remoteController.prev();
+        } catch (e) {}
+      }, 0);
     });
     TrackPlayer.addEventListener(TP_Event.RemoteSeek, (ev) => {
       if (typeof ev?.position === 'number') {
@@ -496,9 +504,15 @@ function CloudBeatApp() {
 
   const [position, setPosition] = useState(0);
   const positionRef = useRef(0);
+  const [displayPosition, setDisplayPosition] = useState(0);
+  const lastStatusPosRef = useRef(0);
+  const lastStatusTimeRef = useRef(Date.now());
+  const rafRef = useRef(null);
+
   const [duration, setDuration] = useState(0);
   const durationRef = useRef(0);
   const [isSeeking, setIsSeeking] = useState(false);
+  const isSeekingRef = useRef(false);
 
   const shimmerAnim = useRef(new Animated.Value(0)).current;
   const orbAnim = useRef(new Animated.Value(0)).current;
@@ -509,6 +523,41 @@ function CloudBeatApp() {
   const currentMode = MODES.find((m) => m.key === modeKey) || MODES[0];
   const currentTrack = currentIndex >= 0 && queue[currentIndex] ? queue[currentIndex] : null;
   const shouldShowMiniPlayer = Boolean(currentTrack && tab !== 'home');
+
+  useEffect(() => {
+    isSeekingRef.current = isSeeking;
+  }, [isSeeking]);
+
+  useEffect(() => {
+    if (!isPlaying || isSeeking || duration <= 0) {
+      setDisplayPosition(position);
+      if (rafRef.current) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      return;
+    }
+
+    const rate = currentMode.rate || 1.0;
+    const step = () => {
+      if (!isPlayingRef.current || isSeekingRef.current) return;
+      const elapsed = Math.max(0, Date.now() - lastStatusTimeRef.current);
+      const interpolated = Math.min(
+        durationRef.current || duration,
+        lastStatusPosRef.current + elapsed * rate
+      );
+      setDisplayPosition(interpolated);
+      rafRef.current = requestAnimationFrame(step);
+    };
+
+    rafRef.current = requestAnimationFrame(step);
+    return () => {
+      if (rafRef.current) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
+  }, [isPlaying, isSeeking, duration, currentMode.rate, position]);
 
   useEffect(() => {
     tracksRef.current = tracks;
@@ -555,10 +604,61 @@ function CloudBeatApp() {
     }
   }, [shouldShowMiniPlayer, miniPlayerAnim]);
 
+  const startPulseAnimations = () => {
+    shimmerAnim.stopAnimation();
+    orbAnim.stopAnimation();
+    shimmerAnim.setValue(0);
+    orbAnim.setValue(0);
+
+    const loop1 = Animated.loop(
+      Animated.sequence([
+        Animated.timing(shimmerAnim, {
+          toValue: 1,
+          duration: 1400,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+        Animated.timing(shimmerAnim, {
+          toValue: 0,
+          duration: 1400,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+      ]),
+      { resetBeforeIteration: true }
+    );
+
+    const loop2 = Animated.loop(
+      Animated.sequence([
+        Animated.timing(orbAnim, {
+          toValue: 1,
+          duration: 4500,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+        Animated.timing(orbAnim, {
+          toValue: 0,
+          duration: 4500,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+      ]),
+      { resetBeforeIteration: true }
+    );
+
+    loop1.start();
+    loop2.start();
+    return () => {
+      loop1.stop();
+      loop2.stop();
+    };
+  };
+
   const openFullPlayer = (initialSubTab = 'controls') => {
     setSheetTab(initialSubTab);
     setFullPlayerVisible(true);
     fullPlayerVisibleRef.current = true;
+    startPulseAnimations();
     sheetAnim.setValue(SCREEN_HEIGHT);
     Animated.spring(sheetAnim, {
       toValue: 0,
@@ -646,60 +746,12 @@ function CloudBeatApp() {
     })
   ).current;
 
-  const startPulseAnimations = () => {
-    shimmerAnim.stopAnimation();
-    orbAnim.stopAnimation();
-    shimmerAnim.setValue(0);
-    orbAnim.setValue(0);
-
-    const loop1 = Animated.loop(
-      Animated.sequence([
-        Animated.timing(shimmerAnim, {
-          toValue: 1,
-          duration: 1800,
-          easing: Easing.inOut(Easing.sin),
-          useNativeDriver: true,
-        }),
-        Animated.timing(shimmerAnim, {
-          toValue: 0,
-          duration: 1800,
-          easing: Easing.inOut(Easing.sin),
-          useNativeDriver: true,
-        }),
-      ])
-    );
-
-    const loop2 = Animated.loop(
-      Animated.sequence([
-        Animated.timing(orbAnim, {
-          toValue: 1,
-          duration: 4500,
-          easing: Easing.inOut(Easing.sin),
-          useNativeDriver: true,
-        }),
-        Animated.timing(orbAnim, {
-          toValue: 0,
-          duration: 4500,
-          easing: Easing.inOut(Easing.sin),
-          useNativeDriver: true,
-        }),
-      ])
-    );
-
-    loop1.start();
-    loop2.start();
-    return () => {
-      loop1.stop();
-      loop2.stop();
-    };
-  };
-
   useEffect(() => {
     const stopLoops = startPulseAnimations();
     return () => {
       stopLoops && stopLoops();
     };
-  }, [paletteKey]);
+  }, [paletteKey, fullPlayerVisible]);
 
   useEffect(() => {
     paletteKeyRef.current = paletteKey;
@@ -801,6 +853,8 @@ function CloudBeatApp() {
         persistCurrentSnapshot({ positionMs: positionRef.current });
         AsyncStorage.setItem(ARTWORK_CACHE_KEY, JSON.stringify(artworkIndexRef.current)).catch(() => {});
       } else if (nextState === 'active') {
+        lastStatusTimeRef.current = Date.now();
+        lastStatusPosRef.current = positionRef.current;
         startPulseAnimations();
       }
     });
@@ -965,7 +1019,7 @@ function CloudBeatApp() {
   };
 
   const syncNotificationProgress = async (posMs, durMs) => {
-    if (!TrackPlayer) return;
+    if (!TrackPlayer || !notifReadyRef.current) return;
     const now = Date.now();
     if (now - lastNotifProgressSyncRef.current < 900) return;
     lastNotifProgressSyncRef.current = now;
@@ -1038,6 +1092,12 @@ function CloudBeatApp() {
         await TrackPlayer.seekTo(Math.max(0, resolvedPosMs / 1000)).catch(() => {});
       }
 
+      if (playing && typeof TrackPlayer.play === 'function') {
+        await TrackPlayer.play().catch(() => {});
+      } else if (!playing && typeof TrackPlayer.pause === 'function') {
+        await TrackPlayer.pause().catch(() => {});
+      }
+
       if (TP_State && typeof TrackPlayer.setPlaybackState === 'function') {
         await TrackPlayer.setPlaybackState({
           state: playing ? TP_State.Playing : TP_State.Paused,
@@ -1069,7 +1129,10 @@ function CloudBeatApp() {
       const status = await currentSnd.getStatusAsync().catch(() => null);
       if (status && status.isLoaded && typeof status.positionMillis === 'number') {
         positionRef.current = status.positionMillis;
+        lastStatusPosRef.current = status.positionMillis;
+        lastStatusTimeRef.current = Date.now();
         setPosition(status.positionMillis);
+        setDisplayPosition(status.positionMillis);
       }
       await currentSnd.pauseAsync().catch(() => {});
     }
@@ -1100,10 +1163,14 @@ function CloudBeatApp() {
         return;
       }
       const status = await soundRef.current.getStatusAsync().catch(() => null);
-      if (status && status.isLoaded && !status.isPlaying) {
-        await soundRef.current.setRateAsync(activeMode.rate, false).catch(() => {});
-        await soundRef.current.playAsync().catch(() => {});
-        await soundRef.current.setRateAsync(activeMode.rate, false).catch(() => {});
+      if (status && status.isLoaded) {
+        lastStatusPosRef.current = status.positionMillis || positionRef.current || 0;
+        lastStatusTimeRef.current = Date.now();
+        if (!status.isPlaying) {
+          await soundRef.current.setRateAsync(activeMode.rate, false).catch(() => {});
+          await soundRef.current.playAsync().catch(() => {});
+          await soundRef.current.setRateAsync(activeMode.rate, false).catch(() => {});
+        }
       }
       setIsPlaying(true);
       isPlayingRef.current = true;
@@ -1180,7 +1247,10 @@ function CloudBeatApp() {
   const seekFromRemoteSeconds = async (sec) => {
     const ms = Math.max(0, Math.floor(sec * 1000));
     setPosition(ms);
+    setDisplayPosition(ms);
     positionRef.current = ms;
+    lastStatusPosRef.current = ms;
+    lastStatusTimeRef.current = Date.now();
     if (soundRef.current) {
       await soundRef.current.setPositionAsync(ms).catch(() => {});
     }
@@ -1203,14 +1273,32 @@ function CloudBeatApp() {
 
     if (!TrackPlayer || !TP_Event) return;
     const subs = [
-      TrackPlayer.addEventListener(TP_Event.RemotePlay, () => resumePlayback()),
-      TrackPlayer.addEventListener(TP_Event.RemotePause, () => pausePlayback()),
-      TrackPlayer.addEventListener(TP_Event.RemoteStop, () => pausePlayback()),
-      TrackPlayer.addEventListener(TP_Event.RemoteNext, () => playNextTrack()),
-      TrackPlayer.addEventListener(TP_Event.RemotePrevious, () => playPrevTrack()),
+      TrackPlayer.addEventListener(TP_Event.RemotePlay, () => {
+        resumePlayback().catch(() => {});
+      }),
+      TrackPlayer.addEventListener(TP_Event.RemotePause, () => {
+        pausePlayback().catch(() => {});
+      }),
+      TrackPlayer.addEventListener(TP_Event.RemoteStop, () => {
+        pausePlayback().catch(() => {});
+      }),
+      TrackPlayer.addEventListener(TP_Event.RemoteNext, () => {
+        setTimeout(() => {
+          try {
+            playNextTrack();
+          } catch (e) {}
+        }, 0);
+      }),
+      TrackPlayer.addEventListener(TP_Event.RemotePrevious, () => {
+        setTimeout(() => {
+          try {
+            playPrevTrack();
+          } catch (e) {}
+        }, 0);
+      }),
       TrackPlayer.addEventListener(TP_Event.RemoteSeek, (event) => {
         if (typeof event?.position === 'number') {
-          seekFromRemoteSeconds(event.position);
+          seekFromRemoteSeconds(event.position).catch(() => {});
         }
       }),
     ];
@@ -1337,7 +1425,10 @@ function CloudBeatApp() {
           setQueueSourceLabel(label);
           queueSourceRef.current = label;
           setPosition(savedPos);
+          setDisplayPosition(savedPos);
           positionRef.current = savedPos;
+          lastStatusPosRef.current = savedPos;
+          lastStatusTimeRef.current = Date.now();
           const dur = restoredTrack.durationMs || 0;
           setDuration(dur);
           durationRef.current = dur;
@@ -1459,12 +1550,13 @@ function CloudBeatApp() {
       durationRef.current = dur;
     }
 
-    if (!isSeeking) {
+    if (!isSeekingRef.current) {
       const pos = status.positionMillis || 0;
-      if (Math.abs(pos - positionRef.current) >= 40) {
-        setPosition(pos);
-        positionRef.current = pos;
-      }
+      lastStatusPosRef.current = pos;
+      lastStatusTimeRef.current = Date.now();
+      positionRef.current = pos;
+      setPosition(pos);
+      setDisplayPosition(pos);
 
       if (status.isPlaying) {
         syncNotificationProgress(pos, dur);
@@ -1487,7 +1579,11 @@ function CloudBeatApp() {
             .catch(() => {});
         }
       } else {
-        playNextTrack();
+        setTimeout(() => {
+          try {
+            playNextTrack();
+          } catch (e) {}
+        }, 0);
       }
     }
   };
@@ -1519,7 +1615,10 @@ function CloudBeatApp() {
       setCurrentIndex(index);
       currentIndexRef.current = index;
       setPosition(initialPos);
+      setDisplayPosition(initialPos);
       positionRef.current = initialPos;
+      lastStatusPosRef.current = initialPos;
+      lastStatusTimeRef.current = Date.now();
       const initialDur = track.durationMs || 0;
       setDuration(initialDur);
       durationRef.current = initialDur;
@@ -1563,6 +1662,7 @@ function CloudBeatApp() {
       soundRef.current = newSound;
       setIsPlaying(true);
       isPlayingRef.current = true;
+      lastStatusTimeRef.current = Date.now();
       lastSavedTickRef.current = Date.now();
       persistCurrentSnapshot({
         track,
@@ -1590,7 +1690,10 @@ function CloudBeatApp() {
       const target = Math.max(0, Math.min(maxPos, (status.positionMillis || 0) + deltaSec * 1000));
       await soundRef.current.setPositionAsync(target);
       setPosition(target);
+      setDisplayPosition(target);
       positionRef.current = target;
+      lastStatusPosRef.current = target;
+      lastStatusTimeRef.current = Date.now();
       persistCurrentSnapshot({ positionMs: target });
       await syncNotificationSession(
         currentTrackRef.current,
@@ -1606,8 +1709,12 @@ function CloudBeatApp() {
 
   const handleSeekComplete = async (valueMs) => {
     setIsSeeking(false);
+    isSeekingRef.current = false;
     setPosition(valueMs);
+    setDisplayPosition(valueMs);
     positionRef.current = valueMs;
+    lastStatusPosRef.current = valueMs;
+    lastStatusTimeRef.current = Date.now();
     if (soundRef.current) {
       try {
         await soundRef.current.setPositionAsync(valueMs);
@@ -1766,12 +1873,12 @@ function CloudBeatApp() {
 
   const playGlowScale = shimmerAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: [1, 1.18],
+    outputRange: [1, 1.24],
   });
 
   const playGlowOpacity = shimmerAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: [0.28, 0.72],
+    outputRange: [0.25, 0.82],
   });
 
   const miniTranslateY = miniPlayerAnim.interpolate({
@@ -1928,7 +2035,7 @@ function CloudBeatApp() {
                   {isPlaying
                     ? 'Сейчас играет'
                     : currentTrack
-                    ? `Продолжить с ${formatTime(position)}`
+                    ? `Продолжить с ${formatTime(displayPosition)}`
                     : 'Готов к запуску'}
                 </Text>
                 <Text style={[styles.heroTitle, { color: COLORS.text }]} numberOfLines={1}>
@@ -1936,7 +2043,7 @@ function CloudBeatApp() {
                 </Text>
                 <Text style={[styles.heroSub, { color: COLORS.accent }]}>
                   {currentTrack
-                    ? `${currentMode.label} (${currentMode.rate}x) • ${formatTime(position)} / ${formatTime(duration)}`
+                    ? `${currentMode.label} (${currentMode.rate}x) • ${formatTime(displayPosition)} / ${formatTime(duration)}`
                     : `Найдено треков: ${tracks.length}`}
                 </Text>
               </View>
@@ -2480,7 +2587,7 @@ function CloudBeatApp() {
                   {currentTrack.title}
                 </Text>
                 <Text style={[styles.miniSub, { color: COLORS.textMuted }]}>
-                  {currentMode.label} • {formatTime(position)}
+                  {currentMode.label} • {formatTime(displayPosition)}
                 </Text>
               </View>
             </TouchableOpacity>
@@ -2714,17 +2821,23 @@ function CloudBeatApp() {
                     style={styles.slider}
                     minimumValue={0}
                     maximumValue={duration > 0 ? duration : 1}
-                    value={Math.min(position, duration > 0 ? duration : 1)}
+                    value={Math.min(displayPosition, duration > 0 ? duration : 1)}
                     minimumTrackTintColor={COLORS.accent}
                     maximumTrackTintColor={COLORS.border}
                     thumbTintColor={COLORS.accentBright}
-                    onSlidingStart={() => setIsSeeking(true)}
-                    onValueChange={(val) => setPosition(val)}
+                    onSlidingStart={() => {
+                      setIsSeeking(true);
+                      isSeekingRef.current = true;
+                    }}
+                    onValueChange={(val) => {
+                      setDisplayPosition(val);
+                      setPosition(val);
+                    }}
                     onSlidingComplete={handleSeekComplete}
                   />
                   <View style={styles.timeRow}>
                     <Text style={[styles.timeText, { color: COLORS.textMuted }]}>
-                      {formatTime(position)}
+                      {formatTime(displayPosition)}
                     </Text>
                     <Text style={[styles.timeText, { color: COLORS.textMuted }]}>
                       {formatTime(duration)}
