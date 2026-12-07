@@ -28,13 +28,6 @@ import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system';
 
-let APP_ICON_ASSET = null;
-try {
-  APP_ICON_ASSET = require('./assets/icon.png');
-} catch (e) {
-  APP_ICON_ASSET = null;
-}
-
 let TrackPlayer = null;
 let TP_Capability = null;
 let TP_Event = null;
@@ -944,7 +937,6 @@ function CloudBeatApp() {
             TP_Capability.SeekTo,
           ],
           progressUpdateEventInterval: 1,
-          icon: APP_ICON_ASSET || undefined,
         });
       }
       notifReadyRef.current = true;
@@ -978,7 +970,7 @@ function CloudBeatApp() {
         await TrackPlayer.updateNowPlayingMetadata({
           title: activeTrack.title,
           artist: `CloudBeat • ${activeMode.label}`,
-          artwork: art || APP_ICON_ASSET || undefined,
+          artwork: typeof art === 'string' && art.length > 0 ? art : undefined,
           duration: durMs / 1000,
         }).catch(() => {});
       }
@@ -1003,6 +995,7 @@ function CloudBeatApp() {
 
       if (activeTrack) {
         const art = artworkMapRef.current[activeTrack.id];
+        const safeArtwork = typeof art === 'string' && art.length > 0 ? art : undefined;
         const sessionTrackId = `${activeTrack.id}_${activeMode.key}`;
         if (
           (forceReloadTrack || lastLoadedNotifTrackIdRef.current !== sessionTrackId) &&
@@ -1013,7 +1006,7 @@ function CloudBeatApp() {
             url: activeTrack.uri,
             title: activeTrack.title,
             artist: `CloudBeat • ${activeMode.label}`,
-            artwork: art || APP_ICON_ASSET || undefined,
+            artwork: safeArtwork,
             duration: resolvedDurMs > 0 ? resolvedDurMs / 1000 : 1,
           }).catch(() => {});
           lastLoadedNotifTrackIdRef.current = sessionTrackId;
@@ -1021,7 +1014,7 @@ function CloudBeatApp() {
           await TrackPlayer.updateNowPlayingMetadata({
             title: activeTrack.title,
             artist: `CloudBeat • ${activeMode.label}`,
-            artwork: art || APP_ICON_ASSET || undefined,
+            artwork: safeArtwork,
             duration: resolvedDurMs > 0 ? resolvedDurMs / 1000 : 1,
           }).catch(() => {});
         }
