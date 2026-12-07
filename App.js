@@ -312,9 +312,39 @@ function CloudBeatApp() {
 
   const shimmerAnim = useRef(new Animated.Value(0)).current;
   const orbAnim = useRef(new Animated.Value(0)).current;
+  const miniPlayerAnim = useRef(new Animated.Value(0)).current;
+  const [miniPlayerMounted, setMiniPlayerMounted] = useState(false);
 
   const COLORS = PALETTES.find((p) => p.key === paletteKey) || PALETTES[0];
   const currentMode = MODES.find((m) => m.key === modeKey) || MODES[0];
+  const currentTrack = currentIndex >= 0 && queue[currentIndex] ? queue[currentIndex] : null;
+  const shouldShowMiniPlayer = Boolean(currentTrack && tab !== 'home');
+
+  useEffect(() => {
+    if (shouldShowMiniPlayer) {
+      setMiniPlayerMounted(true);
+      Animated.parallel([
+        Animated.spring(miniPlayerAnim, {
+          toValue: 1,
+          damping: 22,
+          stiffness: 240,
+          mass: 0.85,
+          useNativeDriver: true,
+        }),
+      ]).start();
+    } else {
+      Animated.timing(miniPlayerAnim, {
+        toValue: 0,
+        duration: 210,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }).start(({ finished }) => {
+        if (finished) {
+          setMiniPlayerMounted(false);
+        }
+      });
+    }
+  }, [shouldShowMiniPlayer, miniPlayerAnim]);
 
   const openFullPlayer = (initialSubTab = 'controls') => {
     setSheetTab(initialSubTab);
@@ -1120,7 +1150,6 @@ function CloudBeatApp() {
     }
   };
 
-  const currentTrack = currentIndex >= 0 && queue[currentIndex] ? queue[currentIndex] : null;
   const currentArtwork = currentTrack ? artworkMap[currentTrack.id] : null;
   const activePlaylist = playlists.find((p) => p.id === activePlaylistId) || null;
 
@@ -1166,6 +1195,16 @@ function CloudBeatApp() {
   const playGlowScale = shimmerAnim.interpolate({
     inputRange: [0, 1],
     outputRange: [1, 1.12],
+  });
+
+  const miniTranslateY = miniPlayerAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [76, 0],
+  });
+
+  const miniScale = miniPlayerAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.95, 1],
   });
 
   const renderTrackArtwork = (track, size = 42, radius = 11, iconSize = 20) => {
@@ -1217,7 +1256,7 @@ function CloudBeatApp() {
       {tab === 'home' && (
         <ScrollView
           style={styles.screen}
-          contentContainerStyle={{ paddingBottom: currentTrack ? 96 : 24 }}
+          contentContainerStyle={{ paddingBottom: 24 }}
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.topRow}>
@@ -1537,7 +1576,7 @@ function CloudBeatApp() {
               data={filteredTracks}
               keyExtractor={(item) => item.id}
               keyboardShouldPersistTaps="handled"
-              contentContainerStyle={{ paddingBottom: currentTrack ? 88 : 16 }}
+              contentContainerStyle={{ paddingBottom: shouldShowMiniPlayer ? 88 : 16 }}
               onViewableItemsChanged={({ viewableItems }) => {
                 viewableItems.forEach((v) => {
                   if (v?.item) fetchTrackArtwork(v.item);
@@ -1637,7 +1676,7 @@ function CloudBeatApp() {
               data={playlists}
               keyExtractor={(item) => item.id}
               keyboardShouldPersistTaps="handled"
-              contentContainerStyle={{ paddingBottom: currentTrack ? 88 : 16 }}
+              contentContainerStyle={{ paddingBottom: shouldShowMiniPlayer ? 88 : 16 }}
               renderItem={({ item }) => (
                 <View
                   style={[
@@ -1751,7 +1790,7 @@ function CloudBeatApp() {
                 data={filteredPlaylistTracks}
                 keyExtractor={(item) => item.id}
                 keyboardShouldPersistTaps="handled"
-                contentContainerStyle={{ paddingBottom: currentTrack ? 88 : 16 }}
+                contentContainerStyle={{ paddingBottom: shouldShowMiniPlayer ? 88 : 16 }}
                 ListEmptyComponent={
                   <Text style={[styles.empty, { color: COLORS.textDim }]}>
                     {playlistSearchQuery.trim()
@@ -1809,48 +1848,59 @@ function CloudBeatApp() {
         </View>
       )}
 
-      {currentTrack && (
-        <View
+      {miniPlayerMounted && currentTrack && (
+        <Animated.View
+          pointerEvents={shouldShowMiniPlayer ? 'auto' : 'none'}
           style={[
-            styles.miniPlayer,
-            { backgroundColor: COLORS.surfaceAlt, borderColor: COLORS.border },
+            styles.miniPlayerWrap,
+            {
+              opacity: miniPlayerAnim,
+              transform: [{ translateY: miniTranslateY }, { scale: miniScale }],
+            },
           ]}
         >
-          <TouchableOpacity style={styles.miniChevronBtn} onPress={() => openFullPlayer('controls')}>
-            <Ionicons name="chevron-up" size={19} color={COLORS.accent} />
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.miniMain}
-            activeOpacity={0.85}
-            onPress={() => openFullPlayer('controls')}
+          <View
+            style={[
+              styles.miniPlayer,
+              { backgroundColor: COLORS.surfaceAlt, borderColor: COLORS.border },
+            ]}
           >
-            {renderTrackArtwork(currentTrack, 38, 10, 17)}
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.miniTitle, { color: COLORS.text }]} numberOfLines={1}>
-                {currentTrack.title}
-              </Text>
-              <Text style={[styles.miniSub, { color: COLORS.textMuted }]}>
-                {currentMode.label} • {formatTime(position)}
-              </Text>
-            </View>
-          </TouchableOpacity>
+            <TouchableOpacity style={styles.miniChevronBtn} onPress={() => openFullPlayer('controls')}>
+              <Ionicons name="chevron-up" size={19} color={COLORS.accent} />
+            </TouchableOpacity>
 
-          <TouchableOpacity
-            style={[styles.miniPlayBtn, { backgroundColor: COLORS.accent }]}
-            onPress={togglePlay}
-          >
-            <Ionicons
-              name={isPlaying ? 'pause' : 'play'}
-              size={18}
-              color={COLORS.accentText}
-            />
-          </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.miniMain}
+              activeOpacity={0.85}
+              onPress={() => openFullPlayer('controls')}
+            >
+              {renderTrackArtwork(currentTrack, 38, 10, 17)}
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.miniTitle, { color: COLORS.text }]} numberOfLines={1}>
+                  {currentTrack.title}
+                </Text>
+                <Text style={[styles.miniSub, { color: COLORS.textMuted }]}>
+                  {currentMode.label} • {formatTime(position)}
+                </Text>
+              </View>
+            </TouchableOpacity>
 
-          <TouchableOpacity style={styles.miniNextBtn} onPress={playNextTrack}>
-            <Ionicons name="play-skip-forward" size={18} color={COLORS.text} />
-          </TouchableOpacity>
-        </View>
+            <TouchableOpacity
+              style={[styles.miniPlayBtn, { backgroundColor: COLORS.accent }]}
+              onPress={togglePlay}
+            >
+              <Ionicons
+                name={isPlaying ? 'pause' : 'play'}
+                size={18}
+                color={COLORS.accentText}
+              />
+            </TouchableOpacity>
+
+            <TouchableOpacity style={styles.miniNextBtn} onPress={playNextTrack}>
+              <Ionicons name="play-skip-forward" size={18} color={COLORS.text} />
+            </TouchableOpacity>
+          </View>
+        </Animated.View>
       )}
 
       <Modal
@@ -2426,54 +2476,27 @@ function CloudBeatApp() {
         <TouchableOpacity onPress={() => setTab('home')} style={styles.tabItem}>
           <Ionicons
             name="flash-outline"
-            size={22}
+            size={25}
             color={tab === 'home' ? COLORS.accent : COLORS.textDim}
           />
-          <Text
-            style={[
-              styles.tabText,
-              { color: tab === 'home' ? COLORS.accent : COLORS.textDim },
-              tab === 'home' && { fontWeight: '600' },
-            ]}
-          >
-            Главная
-          </Text>
           {tab === 'home' && <View style={[styles.tabDot, { backgroundColor: COLORS.accent }]} />}
         </TouchableOpacity>
 
         <TouchableOpacity onPress={() => setTab('library')} style={styles.tabItem}>
           <Ionicons
             name="list"
-            size={22}
+            size={25}
             color={tab === 'library' ? COLORS.accent : COLORS.textDim}
           />
-          <Text
-            style={[
-              styles.tabText,
-              { color: tab === 'library' ? COLORS.accent : COLORS.textDim },
-              tab === 'library' && { fontWeight: '600' },
-            ]}
-          >
-            Треки
-          </Text>
           {tab === 'library' && <View style={[styles.tabDot, { backgroundColor: COLORS.accent }]} />}
         </TouchableOpacity>
 
         <TouchableOpacity onPress={() => setTab('playlists')} style={styles.tabItem}>
           <Ionicons
             name="albums-outline"
-            size={22}
+            size={25}
             color={tab === 'playlists' ? COLORS.accent : COLORS.textDim}
           />
-          <Text
-            style={[
-              styles.tabText,
-              { color: tab === 'playlists' ? COLORS.accent : COLORS.textDim },
-              tab === 'playlists' && { fontWeight: '600' },
-            ]}
-          >
-            Плейлисты
-          </Text>
           {tab === 'playlists' && (
             <View style={[styles.tabDot, { backgroundColor: COLORS.accent }]} />
           )}
@@ -2940,12 +2963,18 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   empty: { textAlign: 'center', marginTop: 32, lineHeight: 20 },
+  miniPlayerWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 62,
+    zIndex: 20,
+  },
   miniPlayer: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     marginHorizontal: 14,
-    marginBottom: 8,
     paddingLeft: 6,
     paddingRight: 10,
     paddingVertical: 8,
@@ -3010,15 +3039,21 @@ const styles = StyleSheet.create({
   tabBar: {
     flexDirection: 'row',
     borderTopWidth: 1,
-    paddingTop: 10,
-    paddingBottom: 8,
+    paddingTop: 12,
+    paddingBottom: 10,
+    minHeight: 54,
+    alignItems: 'center',
   },
-  tabItem: { flex: 1, alignItems: 'center' },
-  tabText: { fontSize: 11.5, marginTop: 3 },
+  tabItem: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    height: 32,
+  },
   tabDot: {
     width: 5,
     height: 5,
     borderRadius: 2.5,
-    marginTop: 3,
+    marginTop: 5,
   },
 });
