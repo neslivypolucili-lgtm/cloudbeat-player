@@ -25,15 +25,17 @@ jobs:
           java-version: 17
 
       - name: Install dependencies
-        run: npm install
+        run: |
+          npm install
+          npx expo install expo-asset
 
       - name: Generate native Android project
         run: npx expo prebuild --platform android --non-interactive
 
-      - name: Bundle JS and assets for Android
+      - name: Create JS bundle
         run: |
-          mkdir -p android/app/src/main/assets
-          npx expo export:embed --platform android --dev false --bundle-output android/app/src/main/assets/index.android.bundle --assets-dest android/app/src/main/res
+          mkdir -p android/app/src/main/assets android/app/src/main/res
+          npx react-native bundle --platform android --dev false --entry-file node_modules/expo/AppEntry.js --bundle-output android/app/src/main/assets/index.android.bundle --assets-dest android/app/src/main/res
 
       - name: Build debug APK with Gradle
         run: |
