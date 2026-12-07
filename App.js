@@ -138,7 +138,7 @@ const PALETTES = [
     text: '#EDF5EF',
     textMuted: '#8FA396',
     textDim: '#5A6E61',
-    tabBg: 'rgba(14, 22, 18, 0.45)',
+    tabBg: 'rgba(16, 26, 21, 0.28)',
   },
   {
     key: 'forest',
@@ -157,7 +157,7 @@ const PALETTES = [
     text: '#E6F0EA',
     textMuted: '#809688',
     textDim: '#516659',
-    tabBg: 'rgba(12, 20, 16, 0.45)',
+    tabBg: 'rgba(14, 24, 19, 0.28)',
   },
   {
     key: 'graphite',
@@ -176,7 +176,7 @@ const PALETTES = [
     text: '#EEF1EF',
     textMuted: '#8D9691',
     textDim: '#5C6460',
-    tabBg: 'rgba(17, 19, 18, 0.45)',
+    tabBg: 'rgba(20, 23, 21, 0.28)',
   },
   {
     key: 'silver',
@@ -195,7 +195,7 @@ const PALETTES = [
     text: '#F3F6F4',
     textMuted: '#9BA39E',
     textDim: '#67706B',
-    tabBg: 'rgba(19, 22, 21, 0.45)',
+    tabBg: 'rgba(22, 26, 24, 0.28)',
   },
 ];
 
@@ -270,6 +270,8 @@ function CloudBeatApp() {
   const sheetAnim = useRef(new Animated.Value(SCREEN_HEIGHT)).current;
 
   const [tracks, setTracks] = useState([]);
+  const [recentTrackIds, setRecentTrackIds] = useState([]);
+  const recentTrackIdsRef = useRef([]);
   const [artworkMap, setArtworkMap] = useState({});
   const artworkMapRef = useRef({});
   const artworkFetchedRef = useRef(new Set());
@@ -334,6 +336,19 @@ function CloudBeatApp() {
   useEffect(() => {
     fullPlayerVisibleRef.current = fullPlayerVisible;
   }, [fullPlayerVisible]);
+
+  useEffect(() => {
+    recentTrackIdsRef.current = recentTrackIds;
+  }, [recentTrackIds]);
+
+  const recordRecentTrack = (trackId) => {
+    if (!trackId) return [];
+    const idStr = String(trackId);
+    const next = [idStr, ...recentTrackIdsRef.current.filter((id) => id !== idStr)].slice(0, 15);
+    setRecentTrackIds(next);
+    recentTrackIdsRef.current = next;
+    return next;
+  };
 
   useEffect(() => {
     if (shouldShowMiniPlayer) {
@@ -541,6 +556,7 @@ function CloudBeatApp() {
       paletteKey: override.paletteKey ?? paletteKeyRef.current,
       modeKey: override.modeKey ?? modeKeyRef.current,
       playlists: override.playlists ?? playlistsRef.current,
+      recentTrackIds: override.recentTrackIds ?? recentTrackIdsRef.current,
       lastTrackId: activeTrack ? activeTrack.id : null,
       lastTrackTitle: activeTrack ? activeTrack.title : null,
       lastTrackUri: activeTrack ? activeTrack.uri : null,
@@ -554,7 +570,7 @@ function CloudBeatApp() {
 
   useEffect(() => {
     persistCurrentSnapshot();
-  }, [paletteKey, modeKey, playlists, isRepeat, isShuffle, currentIndex, queueSourceLabel]);
+  }, [paletteKey, modeKey, playlists, recentTrackIds, isRepeat, isShuffle, currentIndex, queueSourceLabel]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextState) => {
@@ -982,6 +998,15 @@ function CloudBeatApp() {
             setPlaylists(saved.playlists);
             playlistsRef.current = saved.playlists;
           }
+          if (Array.isArray(saved.recentTrackIds)) {
+            const cleanIds = saved.recentTrackIds.map(String).slice(0, 15);
+            setRecentTrackIds(cleanIds);
+            recentTrackIdsRef.current = cleanIds;
+          } else if (saved.lastTrackId) {
+            const seedRecent = [String(saved.lastTrackId)];
+            setRecentTrackIds(seedRecent);
+            recentTrackIdsRef.current = seedRecent;
+          }
           if (typeof saved.isRepeat === 'boolean') {
             setIsRepeat(saved.isRepeat);
             isRepeatRef.current = saved.isRepeat;
@@ -1048,6 +1073,7 @@ function CloudBeatApp() {
     const activeMode = MODES.find((m) => m.key === modeKeyRef.current) || MODES[0];
     const resolvedSource = sourceLabel || queueSourceRef.current || 'Все треки';
     const initialPos = startPositionMs > 0 ? startPositionMs : 0;
+    const nextRecent = recordRecentTrack(track.id);
 
     currentTrackRef.current = track;
     setQueue(targetQueue);
@@ -1100,6 +1126,7 @@ function CloudBeatApp() {
         queue: targetQueue,
         sourceLabel: resolvedSource,
         positionMs: initialPos,
+        recentTrackIds: nextRecent,
       });
       await syncNotificationSession(track, true, true);
     } catch (e) {
@@ -1224,6 +1251,11 @@ function CloudBeatApp() {
 
   const currentArtwork = currentTrack ? artworkMap[currentTrack.id] : null;
   const activePlaylist = playlists.find((p) => p.id === activePlaylistId) || null;
+
+  const recentTracks = recentTrackIds
+    .map((id) => tracks.find((t) => t.id === id))
+    .filter(Boolean)
+    .slice(0, 6);
 
   const filteredTracks = searchQuery.trim()
     ? tracks.filter((t) => t.title.toLowerCase().includes(searchQuery.trim().toLowerCase()))
@@ -1543,40 +1575,46 @@ function CloudBeatApp() {
                 </TouchableOpacity>
               </View>
 
-              {tracks.slice(0, 6).map((item, idx) => {
-                const isCurrent = currentTrack?.id === item.id;
-                return (
-                  <View
-                    key={item.id}
-                    style={[
-                      styles.rowCard,
-                      {
-                        backgroundColor: isCurrent ? COLORS.surfaceAlt : COLORS.surface,
-                        borderColor: isCurrent ? COLORS.accent : COLORS.border,
-                      },
-                    ]}
-                  >
-                    <TouchableOpacity
-                      style={styles.rowMain}
-                      onPress={() => playFromQueue(idx, tracks, 'Все треки', 0)}
+              {recentTracks.length === 0 ? (
+                <Text style={[styles.recentEmptyHint, { color: COLORS.textDim }]}>
+                  Здесь появятся треки, которые вы недавно запускали.
+                </Text>
+              ) : (
+                recentTracks.map((item, idx) => {
+                  const isCurrent = currentTrack?.id === item.id;
+                  return (
+                    <View
+                      key={item.id}
+                      style={[
+                        styles.rowCard,
+                        {
+                          backgroundColor: isCurrent ? COLORS.surfaceAlt : COLORS.surface,
+                          borderColor: isCurrent ? COLORS.accent : COLORS.border,
+                        },
+                      ]}
                     >
-                      {renderTrackArtwork(item, 40, 10, 18)}
-                      <View style={{ marginLeft: 12, flex: 1 }}>
-                        <Text style={[styles.rowTitle, { color: COLORS.text }]} numberOfLines={1}>
-                          {item.title}
-                        </Text>
-                        <Text style={[styles.rowSub, { color: COLORS.textMuted }]}>
-                          {formatTime(item.durationMs)}
-                        </Text>
-                      </View>
-                    </TouchableOpacity>
+                      <TouchableOpacity
+                        style={styles.rowMain}
+                        onPress={() => playFromQueue(idx, recentTracks, 'Недавние треки', 0)}
+                      >
+                        {renderTrackArtwork(item, 40, 10, 18)}
+                        <View style={{ marginLeft: 12, flex: 1 }}>
+                          <Text style={[styles.rowTitle, { color: COLORS.text }]} numberOfLines={1}>
+                            {item.title}
+                          </Text>
+                          <Text style={[styles.rowSub, { color: COLORS.textMuted }]}>
+                            {formatTime(item.durationMs)}
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
 
-                    <TouchableOpacity style={styles.moreBtn} onPress={() => setPickerTrack(item)}>
-                      <Ionicons name="ellipsis-vertical" size={18} color={COLORS.textMuted} />
-                    </TouchableOpacity>
-                  </View>
-                );
-              })}
+                      <TouchableOpacity style={styles.moreBtn} onPress={() => setPickerTrack(item)}>
+                        <Ionicons name="ellipsis-vertical" size={18} color={COLORS.textMuted} />
+                      </TouchableOpacity>
+                    </View>
+                  );
+                })
+              )}
             </>
           )}
         </ScrollView>
@@ -2539,10 +2577,10 @@ function CloudBeatApp() {
         </View>
       </Modal>
 
-      <View style={[styles.tabBarWrap, { borderTopColor: COLORS.border }]}>
+      <View style={styles.tabBarWrap}>
         {BlurView ? (
           <BlurView
-            intensity={55}
+            intensity={80}
             tint="dark"
             experimentalBlurMethod="dimezisBlurView"
             style={[StyleSheet.absoluteFill, { backgroundColor: COLORS.tabBg }]}
@@ -2739,6 +2777,10 @@ const styles = StyleSheet.create({
   sectionLink: {
     fontSize: 13,
     fontWeight: '600',
+  },
+  recentEmptyHint: {
+    fontSize: 13,
+    paddingVertical: 8,
   },
   fullSheetOverlay: {
     ...StyleSheet.absoluteFillObject,
@@ -3114,7 +3156,6 @@ const styles = StyleSheet.create({
   },
   tabBarWrap: {
     flexDirection: 'row',
-    borderTopWidth: 1,
     paddingTop: 12,
     paddingBottom: 10,
     minHeight: 54,
