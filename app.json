@@ -17,20 +17,20 @@
     "android": {
       "package": "com.cloudbeat.player",
       "permissions": [
-        "READ_MEDIA_AUDIO",
-        "READ_EXTERNAL_STORAGE",
         "WAKE_LOCK",
         "FOREGROUND_SERVICE"
       ]
     },
     "plugins": [
-      "./withKotlinFix.js",
       [
         "expo-media-library",
         {
           "photosPermission": "Разрешите доступ к медиафайлам для поиска музыки.",
           "savePhotosPermission": false,
-          "isAccessMediaLocationEnabled": false
+          "isAccessMediaLocationEnabled": false,
+          "granularPermissions": [
+            "audio"
+          ]
         }
       ]
     ]
