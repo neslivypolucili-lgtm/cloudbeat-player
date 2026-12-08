@@ -479,6 +479,11 @@ function CloudBeatApp() {
   const [sound, setSound] = useState(null);
   const soundRef = useRef(null);
   const playbackSessionSeqRef = useRef(0);
+  // Prevent overlapping starts and duplicate taps from creating multiple native sounds.
+  const playbackQueueRef = useRef(Promise.resolve());
+  const toggleInFlightRef = useRef(false);
+  const pauseInFlightRef = useRef(false);
+  const resumeInFlightRef = useRef(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const isPlayingRef = useRef(false);
   const [modeKey, setModeKey] = useState('normal');
@@ -946,6 +951,11 @@ function CloudBeatApp() {
       await TrackPlayer.setupPlayer({
         autoHandleInterruptions: false,
       });
+      // TrackPlayer is used only as Android's media-session/notification
+      // controller. expo-av remains the only audible player.
+      if (typeof TrackPlayer.setVolume === 'function') {
+        await TrackPlayer.setVolume(0).catch(() => {});
+      }
       if (typeof TrackPlayer.pause === 'function') {
         await TrackPlayer.pause().catch(() => {});
       }
@@ -1043,22 +1053,19 @@ function CloudBeatApp() {
         await TrackPlayer.seekTo(Math.max(0, resolvedPosMs / 1000)).catch(() => {});
       }
 
-      // Не вызываем TrackPlayer.play(), чтобы TrackPlayer не запускал второй аудиопоток поверх expo-av
-      if (typeof TrackPlayer.pause === 'function') {
+      // TrackPlayer owns Android's media session, but expo-av owns audible
+      // playback. Keep TrackPlayer muted so its real Play/Pause state drives
+      // the quick-settings controls without producing a second audible stream.
+      if (typeof TrackPlayer.setVolume === 'function') {
+        await TrackPlayer.setVolume(0).catch(() => {});
+      }
+      if (playing && typeof TrackPlayer.play === 'function') {
+        await TrackPlayer.play().catch(() => {});
+      } else if (typeof TrackPlayer.pause === 'function') {
         await TrackPlayer.pause().catch(() => {});
       }
 
-      const stateKey = playing ? 'playing' : 'paused';
-      if (
-        (forceReloadTrack || lastNotifStateRef.current !== stateKey) &&
-        TP_State &&
-        typeof TrackPlayer.setPlaybackState === 'function'
-      ) {
-        lastNotifStateRef.current = stateKey;
-        await TrackPlayer.setPlaybackState({
-          state: playing ? TP_State.Playing : TP_State.Paused,
-        }).catch(() => {});
-      }
+      lastNotifStateRef.current = playing ? 'playing' : 'paused';
     } catch (e) {}
   };
 
@@ -1080,84 +1087,118 @@ function CloudBeatApp() {
   };
 
   const pausePlayback = async () => {
-    const currentSnd = soundRef.current;
-    setIsPlaying(false);
-    isPlayingRef.current = false;
-    if (currentSnd) {
-      const status = await currentSnd.getStatusAsync().catch(() => null);
-      if (status && status.isLoaded && typeof status.positionMillis === 'number') {
-        positionRef.current = status.positionMillis;
-        setPosition(status.positionMillis);
+    if (pauseInFlightRef.current) return;
+    pauseInFlightRef.current = true;
+    // Cancel a track load that has not attached its Sound object yet.
+    playbackSessionSeqRef.current += 1;
+    try {
+      const currentSnd = soundRef.current;
+      if (currentSnd) {
+        const status = await currentSnd.getStatusAsync().catch(() => null);
+        if (status && status.isLoaded) {
+          if (typeof status.positionMillis === 'number') {
+            positionRef.current = status.positionMillis;
+            setPosition(status.positionMillis);
+          }
+          if (status.isPlaying) {
+            await currentSnd.pauseAsync();
+          }
+        }
       }
-      await currentSnd.pauseAsync().catch(() => {});
+
+      setIsPlaying(false);
+      isPlayingRef.current = false;
+      persistCurrentSnapshot({ positionMs: positionRef.current });
+      await syncNotificationSession(
+        currentTrackRef.current,
+        false,
+        false,
+        positionRef.current,
+        durationRef.current
+      );
+    } catch (e) {
+      Alert.alert('Ошибка паузы', e?.message || String(e));
+    } finally {
+      pauseInFlightRef.current = false;
     }
-    persistCurrentSnapshot({ positionMs: positionRef.current });
-    await syncNotificationSession(
-      currentTrackRef.current,
-      false,
-      true,
-      positionRef.current,
-      durationRef.current
-    );
   };
 
   const resumePlayback = async () => {
-    const activeMode = MODES.find((m) => m.key === modeKeyRef.current) || MODES[0];
+    if (resumeInFlightRef.current) return;
+    resumeInFlightRef.current = true;
     try {
-      if (!soundRef.current) {
+      const activeMode = MODES.find((m) => m.key === modeKeyRef.current) || MODES[0];
+      const currentSnd = soundRef.current;
+
+      if (!currentSnd) {
         if (queueRef.current.length > 0) {
           const idx = currentIndexRef.current >= 0 ? currentIndexRef.current : 0;
           await playFromQueue(idx, queueRef.current, queueSourceRef.current, positionRef.current);
-          return;
         } else if (tracksRef.current.length > 0) {
           await playFromQueue(0, tracksRef.current, 'Все треки', 0);
-          return;
         }
         return;
       }
-      const status = await soundRef.current.getStatusAsync().catch(() => null);
-      if (status && status.isLoaded) {
-        await soundRef.current.setRateAsync(activeMode.rate, false).catch(() => {});
-        await soundRef.current.playAsync().catch(() => {});
-        await soundRef.current.setRateAsync(activeMode.rate, false).catch(() => {});
+
+      const status = await currentSnd.getStatusAsync().catch(() => null);
+      if (!status || !status.isLoaded) {
+        // A sound object can become unloaded during a track switch.
+        if (queueRef.current.length > 0) {
+          const idx = currentIndexRef.current >= 0 ? currentIndexRef.current : 0;
+          await playFromQueue(idx, queueRef.current, queueSourceRef.current, positionRef.current);
+        }
+        return;
       }
+
+      if (!status.isPlaying) {
+        await currentSnd.setRateAsync(activeMode.rate, false).catch(() => {});
+        await currentSnd.playAsync();
+      }
+
       setIsPlaying(true);
       isPlayingRef.current = true;
       await syncNotificationSession(
         currentTrackRef.current,
         true,
-        true,
-        positionRef.current,
-        durationRef.current
+        false,
+        status.positionMillis || positionRef.current,
+        status.durationMillis || durationRef.current
       );
     } catch (e) {
       Alert.alert('Ошибка воспроизведения', e?.message || String(e));
+    } finally {
+      resumeInFlightRef.current = false;
     }
   };
 
   const togglePlay = async () => {
-    if (!soundRef.current) {
-      if (queueRef.current.length > 0) {
-        const idx = currentIndexRef.current >= 0 ? currentIndexRef.current : 0;
-        await playFromQueue(idx, queueRef.current, queueSourceRef.current, positionRef.current);
-        return;
-      } else if (tracksRef.current.length > 0) {
-        await playFromQueue(0, tracksRef.current, 'Все треки', 0);
-        return;
-      } else {
-        setTab('library');
+    if (toggleInFlightRef.current) return;
+    toggleInFlightRef.current = true;
+    try {
+      const currentSnd = soundRef.current;
+      if (!currentSnd) {
+        if (queueRef.current.length > 0) {
+          const idx = currentIndexRef.current >= 0 ? currentIndexRef.current : 0;
+          await playFromQueue(idx, queueRef.current, queueSourceRef.current, positionRef.current);
+        } else if (tracksRef.current.length > 0) {
+          await playFromQueue(0, tracksRef.current, 'Все треки', 0);
+        } else {
+          setTab('library');
+        }
         return;
       }
-    }
 
-    const status = await soundRef.current.getStatusAsync().catch(() => null);
-    const currentlyPlaying =
-      status && status.isLoaded ? Boolean(status.isPlaying) : isPlayingRef.current;
+      const status = await currentSnd.getStatusAsync().catch(() => null);
+      const currentlyPlaying =
+        status && status.isLoaded ? Boolean(status.isPlaying) : isPlayingRef.current;
 
-    if (currentlyPlaying) {
-      await pausePlayback();
-    } else {
-      await resumePlayback();
+      if (currentlyPlaying) {
+        await pausePlayback();
+      } else {
+        await resumePlayback();
+      }
+    } finally {
+      toggleInFlightRef.current = false;
     }
   };
 
@@ -1207,45 +1248,21 @@ function CloudBeatApp() {
   };
 
   useEffect(() => {
+    // The registered TrackPlayer playback service owns remote media-button
+    // events. Registering the same events here as well caused duplicate
+    // play/pause/skip commands when Android delivered one media-button press.
     remoteController.play = () => resumePlayback();
     remoteController.pause = () => pausePlayback();
     remoteController.next = () => playNextTrack();
     remoteController.prev = () => playPrevTrack();
     remoteController.seek = (sec) => seekFromRemoteSeconds(sec);
 
-    if (!TrackPlayer || !TP_Event) return;
-    const subs = [
-      TrackPlayer.addEventListener(TP_Event.RemotePlay, () => {
-        resumePlayback().catch(() => {});
-      }),
-      TrackPlayer.addEventListener(TP_Event.RemotePause, () => {
-        pausePlayback().catch(() => {});
-      }),
-      TrackPlayer.addEventListener(TP_Event.RemoteStop, () => {
-        pausePlayback().catch(() => {});
-      }),
-      TrackPlayer.addEventListener(TP_Event.RemoteNext, () => {
-        setTimeout(() => {
-          try {
-            playNextTrack();
-          } catch (e) {}
-        }, 0);
-      }),
-      TrackPlayer.addEventListener(TP_Event.RemotePrevious, () => {
-        setTimeout(() => {
-          try {
-            playPrevTrack();
-          } catch (e) {}
-        }, 0);
-      }),
-      TrackPlayer.addEventListener(TP_Event.RemoteSeek, (event) => {
-        if (typeof event?.position === 'number') {
-          seekFromRemoteSeconds(event.position).catch(() => {});
-        }
-      }),
-    ];
     return () => {
-      subs.forEach((s) => s && s.remove && s.remove());
+      remoteController.play = async () => {};
+      remoteController.pause = async () => {};
+      remoteController.next = () => {};
+      remoteController.prev = () => {};
+      remoteController.seek = async (_sec) => {};
     };
   }, []);
 
@@ -1300,6 +1317,7 @@ function CloudBeatApp() {
 
   useEffect(() => {
     return () => {
+      playbackSessionSeqRef.current += 1;
       persistCurrentSnapshot({ positionMs: positionRef.current });
       unloadActiveSound().catch(() => {});
     };
@@ -1475,10 +1493,12 @@ function CloudBeatApp() {
     if (status.isPlaying !== isPlayingRef.current) {
       setIsPlaying(status.isPlaying);
       isPlayingRef.current = status.isPlaying;
+      // Only mirror state here. Reloading the notification item on every
+      // play/pause transition can race with remote-control events.
       syncNotificationSession(
         currentTrackRef.current,
         status.isPlaying,
-        true,
+        false,
         status.positionMillis || 0,
         status.durationMillis || durationRef.current || 0
       ).catch(() => {});
@@ -1507,11 +1527,12 @@ function CloudBeatApp() {
     if (status.didJustFinish) {
       if (isRepeatRef.current) {
         const activeMode = MODES.find((m) => m.key === modeKeyRef.current) || MODES[0];
-        if (soundRef.current) {
-          soundRef.current
+        const finishedSound = soundRef.current;
+        if (finishedSound) {
+          finishedSound
             .setPositionAsync(0)
-            .then(() => soundRef.current.setRateAsync(activeMode.rate, false))
-            .then(() => soundRef.current.playAsync())
+            .then(() => finishedSound.setRateAsync(activeMode.rate, false))
+            .then(() => finishedSound.playAsync())
             .catch(() => {});
         }
       } else {
@@ -1524,89 +1545,143 @@ function CloudBeatApp() {
     }
   };
 
-  const playFromQueue = async (
+  const playFromQueue = (
     index,
     customQueue = null,
     sourceLabel = null,
     startPositionMs = 0
   ) => {
     const targetQueue = customQueue || queueRef.current;
-    if (!targetQueue || index < 0 || index >= targetQueue.length) return;
+    if (!targetQueue || index < 0 || index >= targetQueue.length) {
+      return Promise.resolve();
+    }
 
     const sessionId = ++playbackSessionSeqRef.current;
 
-    try {
-      const track = targetQueue[index];
-      const activeMode = MODES.find((m) => m.key === modeKeyRef.current) || MODES[0];
-      const resolvedSource = sourceLabel || queueSourceRef.current || 'Все треки';
-      const initialPos = startPositionMs > 0 ? startPositionMs : 0;
-      const nextRecent = recordRecentTrack(track.id);
+    const run = async () => {
+      let newSound = null;
+      try {
+        // A queued operation always unloads the previous sound before creating
+        // another one. This prevents short overlaps when users tap quickly.
+        await unloadActiveSound();
+        if (sessionId !== playbackSessionSeqRef.current) return;
 
-      await unloadActiveSound();
+        const track = targetQueue[index];
+        const activeMode = MODES.find((m) => m.key === modeKeyRef.current) || MODES[0];
+        const resolvedSource = sourceLabel || queueSourceRef.current || 'Все треки';
+        const initialPos = Math.max(0, Number(startPositionMs) || 0);
+        const nextRecent = recordRecentTrack(track.id);
 
-      if (sessionId !== playbackSessionSeqRef.current) return;
+        currentTrackRef.current = track;
+        setQueue(targetQueue);
+        queueRef.current = targetQueue;
+        setQueueSourceLabel(resolvedSource);
+        queueSourceRef.current = resolvedSource;
+        setCurrentIndex(index);
+        currentIndexRef.current = index;
+        setPosition(initialPos);
+        positionRef.current = initialPos;
 
-      currentTrackRef.current = track;
-      setQueue(targetQueue);
-      queueRef.current = targetQueue;
-      setQueueSourceLabel(resolvedSource);
-      queueSourceRef.current = resolvedSource;
-      setCurrentIndex(index);
-      currentIndexRef.current = index;
-      setPosition(initialPos);
-      positionRef.current = initialPos;
-      const initialDur = track.durationMs || 0;
-      setDuration(initialDur);
-      durationRef.current = initialDur;
-      await fetchTrackArtwork(track);
+        const initialDur = track.durationMs || 0;
+        setDuration(initialDur);
+        durationRef.current = initialDur;
 
-      if (sessionId !== playbackSessionSeqRef.current) return;
+        await fetchTrackArtwork(track);
+        if (sessionId !== playbackSessionSeqRef.current) return;
 
-      await Audio.setAudioModeAsync({
-        allowsRecordingIOS: false,
-        staysActiveInBackground: true,
-        playsInSilentModeIOS: true,
-        shouldDuckAndroid: true,
-      }).catch(() => {});
+        await Audio.setAudioModeAsync({
+          allowsRecordingIOS: false,
+          staysActiveInBackground: true,
+          playsInSilentModeIOS: true,
+          shouldDuckAndroid: true,
+        });
 
-      const { sound: newSound } = await Audio.Sound.createAsync(
-        { uri: track.uri },
-        {
-          shouldPlay: true,
-          positionMillis: initialPos,
-          rate: activeMode.rate,
-          shouldCorrectPitch: false,
-          progressUpdateIntervalMillis: 500,
-        },
-        onPlaybackStatusUpdate
-      );
+        if (sessionId !== playbackSessionSeqRef.current) return;
 
-      if (sessionId !== playbackSessionSeqRef.current) {
-        await newSound.stopAsync().catch(() => {});
-        await newSound.unloadAsync().catch(() => {});
-        return;
+        // Create paused, attach the reference immediately, configure it, then
+        // start exactly once. `shouldPlay: true` used to start audio before
+        // soundRef was assigned, leaving a race where another command could
+        // create a second active sound.
+        const created = await Audio.Sound.createAsync(
+          { uri: track.uri },
+          {
+            shouldPlay: false,
+            positionMillis: initialPos,
+            rate: activeMode.rate,
+            shouldCorrectPitch: false,
+            progressUpdateIntervalMillis: 500,
+          },
+          onPlaybackStatusUpdate
+        );
+        newSound = created.sound;
+
+        if (sessionId !== playbackSessionSeqRef.current) {
+          await newSound.unloadAsync().catch(() => {});
+          return;
+        }
+
+        soundRef.current = newSound;
+        setSound(newSound);
+
+        if (initialPos > 0) {
+          await newSound.setPositionAsync(initialPos);
+        }
+        await newSound.setRateAsync(activeMode.rate, false);
+
+        if (sessionId !== playbackSessionSeqRef.current) {
+          if (soundRef.current === newSound) {
+            soundRef.current = null;
+            setSound(null);
+          }
+          await newSound.unloadAsync().catch(() => {});
+          return;
+        }
+
+        await newSound.playAsync();
+
+        if (sessionId !== playbackSessionSeqRef.current) {
+          if (soundRef.current === newSound) {
+            soundRef.current = null;
+            setSound(null);
+          }
+          await newSound.stopAsync().catch(() => {});
+          await newSound.unloadAsync().catch(() => {});
+          return;
+        }
+
+        setIsPlaying(true);
+        isPlayingRef.current = true;
+        lastSavedTickRef.current = Date.now();
+
+        persistCurrentSnapshot({
+          track,
+          queue: targetQueue,
+          sourceLabel: resolvedSource,
+          positionMs: initialPos,
+          recentTrackIds: nextRecent,
+        });
+
+        await syncNotificationSession(track, true, true, initialPos, initialDur);
+      } catch (e) {
+        if (newSound && soundRef.current === newSound) {
+          soundRef.current = null;
+          setSound(null);
+          await newSound.stopAsync().catch(() => {});
+          await newSound.unloadAsync().catch(() => {});
+        }
+        if (sessionId === playbackSessionSeqRef.current) {
+          setIsPlaying(false);
+          isPlayingRef.current = false;
+          Alert.alert('Ошибка воспроизведения', e?.message || String(e));
+        }
       }
+    };
 
-      if (initialPos > 0) {
-        await newSound.setPositionAsync(initialPos).catch(() => {});
-      }
-      await newSound.setRateAsync(activeMode.rate, false).catch(() => {});
-      setSound(newSound);
-      soundRef.current = newSound;
-      setIsPlaying(true);
-      isPlayingRef.current = true;
-      lastSavedTickRef.current = Date.now();
-      persistCurrentSnapshot({
-        track,
-        queue: targetQueue,
-        sourceLabel: resolvedSource,
-        positionMs: initialPos,
-        recentTrackIds: nextRecent,
-      });
-      await syncNotificationSession(track, true, true, initialPos, initialDur);
-    } catch (e) {
-      Alert.alert('Ошибка воспроизведения', e?.message || String(e));
-    }
+    const queued = playbackQueueRef.current
+      .catch(() => {})
+      .then(run);
+    playbackQueueRef.current = queued.catch(() => {});
+    return queued;
   };
 
   const seekBySeconds = async (deltaSec) => {
