@@ -502,6 +502,10 @@ function CloudBeatApp() {
   const lastLoadedNotifTrackIdRef = useRef(null);
   const lastNotifProgressSyncRef = useRef(0);
   const lastNotifStateRef = useRef(null);
+  // Serialize native media-session updates so delayed play/pause calls cannot
+  // arrive out of order and make Android briefly flip the notification icon.
+  const notificationSyncQueueRef = useRef(Promise.resolve());
+  const notificationSyncSeqRef = useRef(0);
   const currentTrackRef = useRef(null);
   const savedRestoreRef = useRef(null);
   const hydratedRef = useRef(false);
@@ -1006,67 +1010,113 @@ function CloudBeatApp() {
     } catch (e) {}
   };
 
-  const syncNotificationSession = async (
+  const syncNotificationSession = (
     track,
     playing,
     forceReloadTrack = false,
     posMs = null,
     durMs = null
   ) => {
-    if (!TrackPlayer) return;
-    try {
-      const ok = await ensureNotificationSetup();
-      if (!ok) return;
-      const activeTrack = track || currentTrackRef.current;
-      const activeMode = MODES.find((m) => m.key === modeKeyRef.current) || MODES[0];
-      const resolvedDurMs = durMs ?? durationRef.current ?? activeTrack?.durationMs ?? 0;
-      const resolvedPosMs = posMs ?? positionRef.current ?? 0;
+    if (!TrackPlayer) return Promise.resolve();
 
-      if (activeTrack) {
-        const art = artworkMapRef.current[activeTrack.id];
-        const safeArtwork = typeof art === 'string' && art.length > 0 ? art : undefined;
-        const sessionTrackId = `${activeTrack.id}_${activeMode.key}`;
-        if (
-          (forceReloadTrack || lastLoadedNotifTrackIdRef.current !== sessionTrackId) &&
-          typeof TrackPlayer.load === 'function'
-        ) {
-          await TrackPlayer.load({
-            id: sessionTrackId,
-            url: activeTrack.uri,
-            title: activeTrack.title,
-            artist: `CloudBeat • ${activeMode.label}`,
-            artwork: safeArtwork,
-            duration: resolvedDurMs > 0 ? resolvedDurMs / 1000 : 1,
-          }).catch(() => {});
-          lastLoadedNotifTrackIdRef.current = sessionTrackId;
-        } else if (forceReloadTrack && typeof TrackPlayer.updateNowPlayingMetadata === 'function') {
-          await TrackPlayer.updateNowPlayingMetadata({
-            title: activeTrack.title,
-            artist: `CloudBeat • ${activeMode.label}`,
-            artwork: safeArtwork,
-            duration: resolvedDurMs > 0 ? resolvedDurMs / 1000 : 1,
-          }).catch(() => {});
+    const syncSeq = ++notificationSyncSeqRef.current;
+
+    const runSync = async () => {
+      // Ignore obsolete updates that were waiting behind a slower native call.
+      if (syncSeq !== notificationSyncSeqRef.current) return;
+
+      try {
+        const ok = await ensureNotificationSetup();
+        if (!ok || syncSeq !== notificationSyncSeqRef.current) return;
+
+        const activeTrack = track || currentTrackRef.current;
+        const activeMode = MODES.find((m) => m.key === modeKeyRef.current) || MODES[0];
+        const resolvedDurMs = durMs ?? durationRef.current ?? activeTrack?.durationMs ?? 0;
+        const resolvedPosMs = posMs ?? positionRef.current ?? 0;
+
+        if (activeTrack) {
+          const art = artworkMapRef.current[activeTrack.id];
+          const safeArtwork = typeof art === 'string' && art.length > 0 ? art : undefined;
+          const sessionTrackId = `${activeTrack.id}_${activeMode.key}`;
+
+          if (
+            (forceReloadTrack || lastLoadedNotifTrackIdRef.current !== sessionTrackId) &&
+            typeof TrackPlayer.load === 'function'
+          ) {
+            await TrackPlayer.load({
+              id: sessionTrackId,
+              url: activeTrack.uri,
+              title: activeTrack.title,
+              artist: `CloudBeat • ${activeMode.label}`,
+              artwork: safeArtwork,
+              duration: resolvedDurMs > 0 ? resolvedDurMs / 1000 : 1,
+            }).catch(() => {});
+            lastLoadedNotifTrackIdRef.current = sessionTrackId;
+          } else if (
+            forceReloadTrack &&
+            typeof TrackPlayer.updateNowPlayingMetadata === 'function'
+          ) {
+            await TrackPlayer.updateNowPlayingMetadata({
+              title: activeTrack.title,
+              artist: `CloudBeat • ${activeMode.label}`,
+              artwork: safeArtwork,
+              duration: resolvedDurMs > 0 ? resolvedDurMs / 1000 : 1,
+            }).catch(() => {});
+          }
         }
-      }
 
-      if (typeof TrackPlayer.seekTo === 'function') {
-        await TrackPlayer.seekTo(Math.max(0, resolvedPosMs / 1000)).catch(() => {});
-      }
+        // A newer event may have arrived while native metadata was updating.
+        if (syncSeq !== notificationSyncSeqRef.current) return;
 
-      // TrackPlayer owns Android's media session, but expo-av owns audible
-      // playback. Keep TrackPlayer muted so its real Play/Pause state drives
-      // the quick-settings controls without producing a second audible stream.
-      if (typeof TrackPlayer.setVolume === 'function') {
-        await TrackPlayer.setVolume(0).catch(() => {});
-      }
-      if (playing && typeof TrackPlayer.play === 'function') {
-        await TrackPlayer.play().catch(() => {});
-      } else if (typeof TrackPlayer.pause === 'function') {
-        await TrackPlayer.pause().catch(() => {});
-      }
+        if (typeof TrackPlayer.seekTo === 'function' && typeof resolvedPosMs === 'number') {
+          await TrackPlayer.seekTo(Math.max(0, resolvedPosMs / 1000)).catch(() => {});
+        }
 
-      lastNotifStateRef.current = playing ? 'playing' : 'paused';
-    } catch (e) {}
+        if (syncSeq !== notificationSyncSeqRef.current) return;
+
+        // TrackPlayer is a muted media-session controller; expo-av is the
+        // only audible player. Avoid redundant state commands because some
+        // Android media surfaces briefly animate when the state is re-applied.
+        const desiredState = playing ? 'playing' : 'paused';
+        let nativeState = null;
+
+        if (typeof TrackPlayer.getPlaybackState === 'function') {
+          const playbackState = await TrackPlayer.getPlaybackState().catch(() => null);
+          nativeState = playbackState?.state ?? null;
+        }
+
+        if (syncSeq !== notificationSyncSeqRef.current) return;
+
+        const nativePlaying =
+          TP_State && nativeState !== null
+            ? nativeState === TP_State.Playing
+            : lastNotifStateRef.current === 'playing';
+
+        const nativePaused =
+          TP_State && nativeState !== null
+            ? nativeState === TP_State.Paused
+            : lastNotifStateRef.current === 'paused';
+
+        if (playing && !nativePlaying) {
+          await TrackPlayer.play?.().catch(() => {});
+        } else if (!playing && !nativePaused) {
+          await TrackPlayer.pause?.().catch(() => {});
+        }
+
+        if (syncSeq === notificationSyncSeqRef.current) {
+          lastNotifStateRef.current = desiredState;
+        }
+      } catch (e) {
+        // Notification controls must never interrupt audio playback.
+      }
+    };
+
+    const queuedSync = notificationSyncQueueRef.current
+      .catch(() => {})
+      .then(runSync);
+
+    notificationSyncQueueRef.current = queuedSync.catch(() => {});
+    return queuedSync;
   };
 
   const unloadActiveSound = async () => {
