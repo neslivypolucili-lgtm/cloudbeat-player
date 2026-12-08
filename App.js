@@ -963,6 +963,7 @@ function CloudBeatApp() {
       if (typeof TrackPlayer.pause === 'function') {
         await TrackPlayer.pause().catch(() => {});
       }
+      lastNotifStateRef.current = 'paused';
       if (TP_Capability) {
         await TrackPlayer.updateOptions({
           capabilities: [
@@ -984,7 +985,8 @@ function CloudBeatApp() {
             TP_Capability.SkipToPrevious,
             TP_Capability.SeekTo,
           ],
-          progressUpdateEventInterval: 1,
+          // A lower update rate avoids unnecessary Android media-session refreshes.
+          progressUpdateEventInterval: 5,
         });
       }
       notifReadyRef.current = true;
@@ -1052,6 +1054,7 @@ function CloudBeatApp() {
               duration: resolvedDurMs > 0 ? resolvedDurMs / 1000 : 1,
             }).catch(() => {});
             lastLoadedNotifTrackIdRef.current = sessionTrackId;
+            lastNotifStateRef.current = null;
           } else if (
             forceReloadTrack &&
             typeof TrackPlayer.updateNowPlayingMetadata === 'function'
@@ -1075,35 +1078,21 @@ function CloudBeatApp() {
         if (syncSeq !== notificationSyncSeqRef.current) return;
 
         // TrackPlayer is a muted media-session controller; expo-av is the
-        // only audible player. Avoid redundant state commands because some
-        // Android media surfaces briefly animate when the state is re-applied.
+        // only audible player. Do not poll getPlaybackState here: Android can
+        // briefly report transient Ready/Buffering states while refreshing a
+        // media session, which can cause redundant play/pause commands and
+        // visible icon flicker in the notification shade.
         const desiredState = playing ? 'playing' : 'paused';
-        let nativeState = null;
 
-        if (typeof TrackPlayer.getPlaybackState === 'function') {
-          const playbackState = await TrackPlayer.getPlaybackState().catch(() => null);
-          nativeState = playbackState?.state ?? null;
-        }
+        if (lastNotifStateRef.current !== desiredState) {
+          if (playing && typeof TrackPlayer.play === 'function') {
+            await TrackPlayer.play();
+          } else if (!playing && typeof TrackPlayer.pause === 'function') {
+            await TrackPlayer.pause();
+          }
 
-        if (syncSeq !== notificationSyncSeqRef.current) return;
-
-        const nativePlaying =
-          TP_State && nativeState !== null
-            ? nativeState === TP_State.Playing
-            : lastNotifStateRef.current === 'playing';
-
-        const nativePaused =
-          TP_State && nativeState !== null
-            ? nativeState === TP_State.Paused
-            : lastNotifStateRef.current === 'paused';
-
-        if (playing && !nativePlaying) {
-          await TrackPlayer.play?.().catch(() => {});
-        } else if (!playing && !nativePaused) {
-          await TrackPlayer.pause?.().catch(() => {});
-        }
-
-        if (syncSeq === notificationSyncSeqRef.current) {
+          // Record the command that actually completed. If a newer request
+          // arrived meanwhile, it is queued next and will reconcile from here.
           lastNotifStateRef.current = desiredState;
         }
       } catch (e) {
