@@ -478,7 +478,6 @@ function CloudBeatApp() {
 
   const [sound, setSound] = useState(null);
   const soundRef = useRef(null);
-  const playbackBusyRef = useRef(false);
   const playbackSessionSeqRef = useRef(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const isPlayingRef = useRef(false);
@@ -497,6 +496,7 @@ function CloudBeatApp() {
   const notifReadyRef = useRef(false);
   const lastLoadedNotifTrackIdRef = useRef(null);
   const lastNotifProgressSyncRef = useRef(0);
+  const lastNotifStateRef = useRef(null);
   const currentTrackRef = useRef(null);
   const savedRestoreRef = useRef(null);
   const hydratedRef = useRef(false);
@@ -987,26 +987,11 @@ function CloudBeatApp() {
   const syncNotificationProgress = async (posMs, durMs) => {
     if (!TrackPlayer || !notifReadyRef.current) return;
     const now = Date.now();
-    if (now - lastNotifProgressSyncRef.current < 1000) return;
+    if (now - lastNotifProgressSyncRef.current < 1200) return;
     lastNotifProgressSyncRef.current = now;
     try {
       if (typeof TrackPlayer.seekTo === 'function' && typeof posMs === 'number') {
         await TrackPlayer.seekTo(Math.max(0, posMs / 1000)).catch(() => {});
-      }
-      if (
-        typeof TrackPlayer.updateNowPlayingMetadata === 'function' &&
-        currentTrackRef.current &&
-        durMs > 0
-      ) {
-        const activeTrack = currentTrackRef.current;
-        const activeMode = MODES.find((m) => m.key === modeKeyRef.current) || MODES[0];
-        const art = artworkMapRef.current[activeTrack.id];
-        await TrackPlayer.updateNowPlayingMetadata({
-          title: activeTrack.title,
-          artist: `CloudBeat • ${activeMode.label}`,
-          artwork: typeof art === 'string' && art.length > 0 ? art : undefined,
-          duration: durMs / 1000,
-        }).catch(() => {});
       }
     } catch (e) {}
   };
@@ -1044,7 +1029,7 @@ function CloudBeatApp() {
             duration: resolvedDurMs > 0 ? resolvedDurMs / 1000 : 1,
           }).catch(() => {});
           lastLoadedNotifTrackIdRef.current = sessionTrackId;
-        } else if (typeof TrackPlayer.updateNowPlayingMetadata === 'function') {
+        } else if (forceReloadTrack && typeof TrackPlayer.updateNowPlayingMetadata === 'function') {
           await TrackPlayer.updateNowPlayingMetadata({
             title: activeTrack.title,
             artist: `CloudBeat • ${activeMode.label}`,
@@ -1058,12 +1043,18 @@ function CloudBeatApp() {
         await TrackPlayer.seekTo(Math.max(0, resolvedPosMs / 1000)).catch(() => {});
       }
 
-      // Не вызываем TrackPlayer.play(), чтобы TrackPlayer не запускал параллельный аудиопоток поверх expo-av
+      // Не вызываем TrackPlayer.play(), чтобы TrackPlayer не запускал второй аудиопоток поверх expo-av
       if (typeof TrackPlayer.pause === 'function') {
         await TrackPlayer.pause().catch(() => {});
       }
 
-      if (TP_State && typeof TrackPlayer.setPlaybackState === 'function') {
+      const stateKey = playing ? 'playing' : 'paused';
+      if (
+        (forceReloadTrack || lastNotifStateRef.current !== stateKey) &&
+        TP_State &&
+        typeof TrackPlayer.setPlaybackState === 'function'
+      ) {
+        lastNotifStateRef.current = stateKey;
         await TrackPlayer.setPlaybackState({
           state: playing ? TP_State.Playing : TP_State.Paused,
         }).catch(() => {});
@@ -1090,6 +1081,8 @@ function CloudBeatApp() {
 
   const pausePlayback = async () => {
     const currentSnd = soundRef.current;
+    setIsPlaying(false);
+    isPlayingRef.current = false;
     if (currentSnd) {
       const status = await currentSnd.getStatusAsync().catch(() => null);
       if (status && status.isLoaded && typeof status.positionMillis === 'number') {
@@ -1098,20 +1091,17 @@ function CloudBeatApp() {
       }
       await currentSnd.pauseAsync().catch(() => {});
     }
-    setIsPlaying(false);
-    isPlayingRef.current = false;
     persistCurrentSnapshot({ positionMs: positionRef.current });
     await syncNotificationSession(
       currentTrackRef.current,
       false,
-      false,
+      true,
       positionRef.current,
       durationRef.current
     );
   };
 
   const resumePlayback = async () => {
-    if (playbackBusyRef.current) return;
     const activeMode = MODES.find((m) => m.key === modeKeyRef.current) || MODES[0];
     try {
       if (!soundRef.current) {
@@ -1127,18 +1117,16 @@ function CloudBeatApp() {
       }
       const status = await soundRef.current.getStatusAsync().catch(() => null);
       if (status && status.isLoaded) {
-        if (!status.isPlaying) {
-          await soundRef.current.setRateAsync(activeMode.rate, false).catch(() => {});
-          await soundRef.current.playAsync().catch(() => {});
-          await soundRef.current.setRateAsync(activeMode.rate, false).catch(() => {});
-        }
+        await soundRef.current.setRateAsync(activeMode.rate, false).catch(() => {});
+        await soundRef.current.playAsync().catch(() => {});
+        await soundRef.current.setRateAsync(activeMode.rate, false).catch(() => {});
       }
       setIsPlaying(true);
       isPlayingRef.current = true;
       await syncNotificationSession(
         currentTrackRef.current,
         true,
-        false,
+        true,
         positionRef.current,
         durationRef.current
       );
@@ -1148,32 +1136,28 @@ function CloudBeatApp() {
   };
 
   const togglePlay = async () => {
-    if (playbackBusyRef.current) return;
-    playbackBusyRef.current = true;
-    try {
-      if (!soundRef.current) {
-        if (queueRef.current.length > 0) {
-          const idx = currentIndexRef.current >= 0 ? currentIndexRef.current : 0;
-          playbackBusyRef.current = false;
-          await playFromQueue(idx, queueRef.current, queueSourceRef.current, positionRef.current);
-          return;
-        } else if (tracksRef.current.length > 0) {
-          playbackBusyRef.current = false;
-          await playFromQueue(0, tracksRef.current, 'Все треки', 0);
-          return;
-        } else {
-          setTab('library');
-          return;
-        }
-      }
-
-      if (isPlayingRef.current) {
-        await pausePlayback();
+    if (!soundRef.current) {
+      if (queueRef.current.length > 0) {
+        const idx = currentIndexRef.current >= 0 ? currentIndexRef.current : 0;
+        await playFromQueue(idx, queueRef.current, queueSourceRef.current, positionRef.current);
+        return;
+      } else if (tracksRef.current.length > 0) {
+        await playFromQueue(0, tracksRef.current, 'Все треки', 0);
+        return;
       } else {
-        await resumePlayback();
+        setTab('library');
+        return;
       }
-    } finally {
-      playbackBusyRef.current = false;
+    }
+
+    const status = await soundRef.current.getStatusAsync().catch(() => null);
+    const currentlyPlaying =
+      status && status.isLoaded ? Boolean(status.isPlaying) : isPlayingRef.current;
+
+    if (currentlyPlaying) {
+      await pausePlayback();
+    } else {
+      await resumePlayback();
     }
   };
 
@@ -1190,7 +1174,6 @@ function CloudBeatApp() {
   };
 
   const playNextTrack = () => {
-    if (playbackBusyRef.current) return;
     const q = queueRef.current;
     if (!q || q.length === 0) return;
     const nextIdx = getNextIndex(q, currentIndexRef.current);
@@ -1200,7 +1183,6 @@ function CloudBeatApp() {
   };
 
   const playPrevTrack = () => {
-    if (playbackBusyRef.current) return;
     const q = queueRef.current;
     if (!q || q.length === 0) return;
     const prevIdx = currentIndexRef.current - 1 >= 0 ? currentIndexRef.current - 1 : q.length - 1;
@@ -1496,7 +1478,7 @@ function CloudBeatApp() {
       syncNotificationSession(
         currentTrackRef.current,
         status.isPlaying,
-        false,
+        true,
         status.positionMillis || 0,
         status.durationMillis || durationRef.current || 0
       ).catch(() => {});
@@ -1552,7 +1534,6 @@ function CloudBeatApp() {
     if (!targetQueue || index < 0 || index >= targetQueue.length) return;
 
     const sessionId = ++playbackSessionSeqRef.current;
-    playbackBusyRef.current = true;
 
     try {
       const track = targetQueue[index];
@@ -1561,7 +1542,6 @@ function CloudBeatApp() {
       const initialPos = startPositionMs > 0 ? startPositionMs : 0;
       const nextRecent = recordRecentTrack(track.id);
 
-      // Останавливаем и выгружаем предыдущий звук до обновления состояния и запуска нового потока
       await unloadActiveSound();
 
       if (sessionId !== playbackSessionSeqRef.current) return;
@@ -1596,7 +1576,7 @@ function CloudBeatApp() {
           positionMillis: initialPos,
           rate: activeMode.rate,
           shouldCorrectPitch: false,
-          progressUpdateIntervalMillis: 400,
+          progressUpdateIntervalMillis: 500,
         },
         onPlaybackStatusUpdate
       );
@@ -1626,10 +1606,6 @@ function CloudBeatApp() {
       await syncNotificationSession(track, true, true, initialPos, initialDur);
     } catch (e) {
       Alert.alert('Ошибка воспроизведения', e?.message || String(e));
-    } finally {
-      if (sessionId === playbackSessionSeqRef.current) {
-        playbackBusyRef.current = false;
-      }
     }
   };
 
