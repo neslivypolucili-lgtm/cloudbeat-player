@@ -483,10 +483,23 @@ function MarqueeText({ text, style, speed = 34, pauseMs = 900 }) {
 
   return (
     <View
-      style={{ flex: 1, overflow: 'hidden' }}
+      style={{
+        flex: 1,
+        minHeight: 34,
+        paddingTop: 3,
+        paddingBottom: 4,
+        overflow: 'hidden',
+        justifyContent: 'center',
+      }}
       onLayout={(event) => setContainerWidth(event.nativeEvent.layout.width)}
     >
-      <Animated.View style={{ transform: [{ translateX }], alignSelf: 'flex-start' }}>
+      <Animated.View
+        style={{
+          alignSelf: 'flex-start',
+          minHeight: 27,
+          justifyContent: 'center',
+        }}
+      >
         <Animated.Text
           numberOfLines={1}
           onTextLayout={(event) => {
@@ -494,7 +507,15 @@ function MarqueeText({ text, style, speed = 34, pauseMs = 900 }) {
             const nextWidth = line ? line.width : 0;
             if (Math.abs(nextWidth - textWidth) > 1) setTextWidth(nextWidth);
           }}
-          style={[style, { flexShrink: 0 }]}
+          style={[
+            style,
+            {
+              flexShrink: 0,
+              includeFontPadding: true,
+              lineHeight: 28,
+              textAlignVertical: 'center',
+            },
+          ]}
         >
           {text || ''}
         </Animated.Text>
@@ -503,29 +524,6 @@ function MarqueeText({ text, style, speed = 34, pauseMs = 900 }) {
   );
 }
 
-function ListFadeEdges({ color }) {
-  const opacities = [0.08, 0.18, 0.32, 0.5, 0.7, 0.9];
-  return (
-    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-      <View style={{ position: 'absolute', top: 0, left: 0, right: 0 }}>
-        {opacities.map((opacity, index) => (
-          <View
-            key={`top-${index}`}
-            style={{ height: 3, backgroundColor: color, opacity }}
-          />
-        ))}
-      </View>
-      <View style={{ position: 'absolute', bottom: 0, left: 0, right: 0 }}>
-        {opacities.slice().reverse().map((opacity, index) => (
-          <View
-            key={`bottom-${index}`}
-            style={{ height: 3, backgroundColor: color, opacity }}
-          />
-        ))}
-      </View>
-    </View>
-  );
-}
 
 function CloudBeatApp() {
   const [tab, setTab] = useState('home');
@@ -614,7 +612,6 @@ function CloudBeatApp() {
 
   const shimmerAnim = useRef(new Animated.Value(0)).current;
   const orbAnim = useRef(new Animated.Value(0)).current;
-  const pulseLoopsRef = useRef(null);
   const miniPlayerAnim = useRef(new Animated.Value(0)).current;
   const [miniPlayerMounted, setMiniPlayerMounted] = useState(false);
 
@@ -672,22 +669,18 @@ function CloudBeatApp() {
     }
   }, [shouldShowMiniPlayer, miniPlayerAnim]);
 
-  const startPulseAnimations = () => {
-    // Do not reset animated values when the app returns from background or
-    // when the player sheet opens. Resetting to zero caused the orb to jump.
-    if (pulseLoopsRef.current) return () => {};
-
+  useEffect(() => {
     const loop1 = Animated.loop(
       Animated.sequence([
         Animated.timing(shimmerAnim, {
           toValue: 1,
-          duration: 1400,
+          duration: 3000,
           easing: Easing.inOut(Easing.sin),
           useNativeDriver: true,
         }),
         Animated.timing(shimmerAnim, {
           toValue: 0,
-          duration: 1400,
+          duration: 3000,
           easing: Easing.inOut(Easing.sin),
           useNativeDriver: true,
         }),
@@ -711,24 +704,18 @@ function CloudBeatApp() {
       ])
     );
 
-    pulseLoopsRef.current = [loop1, loop2];
     loop1.start();
     loop2.start();
-
     return () => {
       loop1.stop();
       loop2.stop();
-      if (pulseLoopsRef.current && pulseLoopsRef.current[0] === loop1) {
-        pulseLoopsRef.current = null;
-      }
     };
-  };
+  }, [shimmerAnim, orbAnim]);
 
   const openFullPlayer = (initialSubTab = 'controls') => {
     setSheetTab(initialSubTab);
     setFullPlayerVisible(true);
     fullPlayerVisibleRef.current = true;
-    startPulseAnimations();
     sheetAnim.setValue(SCREEN_HEIGHT);
     Animated.spring(sheetAnim, {
       toValue: 0,
@@ -2524,7 +2511,6 @@ function CloudBeatApp() {
                 );
               }}
             />
-            <ListFadeEdges color={COLORS.bg} />
             </View>
           )}
         </View>
@@ -2741,7 +2727,6 @@ function CloudBeatApp() {
                   );
                 }}
               />
-              <ListFadeEdges color={COLORS.bg} />
               </View>
             </View>
           )}
@@ -3239,7 +3224,6 @@ function CloudBeatApp() {
                   );
                 }}
               />
-              <ListFadeEdges color={COLORS.bg} />
               </View>
             )}
           </Animated.View>
