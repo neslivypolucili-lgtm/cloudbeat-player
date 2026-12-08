@@ -803,12 +803,6 @@ function CloudBeatApp() {
     })
   ).current;
 
-  useEffect(() => {
-    const stopLoops = startPulseAnimations();
-    return () => {
-      stopLoops && stopLoops();
-    };
-  }, []);
 
   useEffect(() => {
     paletteKeyRef.current = paletteKey;
