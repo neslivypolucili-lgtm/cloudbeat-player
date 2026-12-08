@@ -150,249 +150,6 @@ const errorStyles = StyleSheet.create({
   },
 });
 
-function MarqueeTitle({ text, style, active = true }) {
-  const [containerWidth, setContainerWidth] = useState(0);
-  const [textWidth, setTextWidth] = useState(0);
-  const scrollX = useRef(new Animated.Value(0)).current;
-
-  const overflow = Math.max(0, textWidth - containerWidth);
-
-  useEffect(() => {
-    scrollX.stopAnimation();
-    scrollX.setValue(0);
-
-    if (!active || overflow <= 6) {
-      return undefined;
-    }
-
-    const duration = Math.min(9000, Math.max(2200, overflow * 28));
-    let cancelled = false;
-
-    const runCycle = () => {
-      if (cancelled) return;
-      Animated.sequence([
-        Animated.delay(900),
-        Animated.timing(scrollX, {
-          toValue: -overflow,
-          duration,
-          easing: Easing.inOut(Easing.ease),
-          useNativeDriver: true,
-        }),
-        Animated.delay(900),
-        Animated.timing(scrollX, {
-          toValue: 0,
-          duration,
-          easing: Easing.inOut(Easing.ease),
-          useNativeDriver: true,
-        }),
-      ]).start(({ finished }) => {
-        if (finished && !cancelled) {
-          runCycle();
-        }
-      });
-    };
-
-    runCycle();
-
-    return () => {
-      cancelled = true;
-      scrollX.stopAnimation();
-    };
-  }, [text, overflow, active, scrollX]);
-
-  return (
-    <View
-      style={{ overflow: 'hidden', width: '100%' }}
-      onLayout={(e) => {
-        const w = e?.nativeEvent?.layout?.width || 0;
-        if (w > 0 && w !== containerWidth) setContainerWidth(w);
-      }}
-    >
-      <Animated.Text
-        numberOfLines={1}
-        onTextLayout={(e) => {
-          const lines = e?.nativeEvent?.lines;
-          const measured = lines && lines[0] ? lines[0].width : 0;
-          if (measured > 0 && measured !== textWidth) setTextWidth(measured);
-        }}
-        style={[
-          style,
-          {
-            transform: [{ translateX: overflow > 6 ? scrollX : 0 }],
-          },
-        ]}
-      >
-        {text}
-      </Animated.Text>
-    </View>
-  );
-}
-
-const QUEUE_ROW_HEIGHT = 74;
-
-function DraggableQueueRow({
-  item,
-  index,
-  isCurrent,
-  isNextUp,
-  isPlaying,
-  colors,
-  renderArtwork,
-  onPressTrack,
-  onRemoveTrack,
-  onMoveTrack,
-  onDragStateChange,
-}) {
-  const [dragging, setDragging] = useState(false);
-  const dragY = useRef(new Animated.Value(0)).current;
-  const startIndexRef = useRef(index);
-  const currentSlotRef = useRef(index);
-  const draggingRef = useRef(false);
-
-  useEffect(() => {
-    if (!draggingRef.current) {
-      startIndexRef.current = index;
-      currentSlotRef.current = index;
-      dragY.setValue(0);
-    }
-  }, [index, dragY]);
-
-  const panResponder = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => false,
-      onMoveShouldSetPanResponder: (_, gestureState) => {
-        return draggingRef.current && Math.abs(gestureState.dy) > 4;
-      },
-      onPanResponderGrant: () => {
-        startIndexRef.current = currentSlotRef.current;
-        dragY.setValue(0);
-      },
-      onPanResponderMove: (_, gestureState) => {
-        if (!draggingRef.current) return;
-        dragY.setValue(gestureState.dy);
-        const stepDelta = Math.round(gestureState.dy / QUEUE_ROW_HEIGHT);
-        const desiredSlot = startIndexRef.current + stepDelta;
-        if (desiredSlot !== currentSlotRef.current && desiredSlot >= 0) {
-          const moved = onMoveTrack(currentSlotRef.current, desiredSlot);
-          if (moved) {
-            currentSlotRef.current = desiredSlot;
-          }
-        }
-      },
-      onPanResponderRelease: (_, gestureState) => {
-        if (!draggingRef.current) return;
-        const stepDelta = Math.round(gestureState.dy / QUEUE_ROW_HEIGHT);
-        const desiredSlot = startIndexRef.current + stepDelta;
-        if (desiredSlot !== currentSlotRef.current && desiredSlot >= 0) {
-          onMoveTrack(currentSlotRef.current, desiredSlot);
-        }
-        draggingRef.current = false;
-        setDragging(false);
-        dragY.setValue(0);
-        onDragStateChange(false);
-      },
-      onPanResponderTerminate: () => {
-        draggingRef.current = false;
-        setDragging(false);
-        dragY.setValue(0);
-        onDragStateChange(false);
-      },
-    })
-  ).current;
-
-  return (
-    <Animated.View
-      {...panResponder.panHandlers}
-      style={[
-        styles.rowCard,
-        {
-          backgroundColor: dragging
-            ? colors.surfaceAlt
-            : isCurrent
-            ? colors.surfaceAlt
-            : colors.surface,
-          borderColor: dragging
-            ? colors.accentBright
-            : isCurrent
-            ? colors.accent
-            : colors.border,
-          zIndex: dragging ? 30 : 1,
-          elevation: dragging ? 10 : 0,
-          transform: [{ translateY: dragY }, { scale: dragging ? 1.02 : 1 }],
-        },
-      ]}
-    >
-      <TouchableOpacity
-        style={styles.rowMain}
-        delayLongPress={220}
-        onLongPress={() => {
-          startIndexRef.current = index;
-          currentSlotRef.current = index;
-          dragY.setValue(0);
-          draggingRef.current = true;
-          setDragging(true);
-          onDragStateChange(true);
-        }}
-        onPress={() => {
-          if (!draggingRef.current) {
-            onPressTrack(index);
-          }
-        }}
-      >
-        {renderArtwork(item, 40, 10, 18)}
-        <View style={{ marginLeft: 12, flex: 1 }}>
-          <Text style={[styles.rowTitle, { color: colors.text }]} numberOfLines={1}>
-            {item.title}
-          </Text>
-          <Text
-            style={[
-              styles.rowSub,
-              {
-                color: isCurrent
-                  ? colors.accent
-                  : isNextUp
-                  ? colors.accentBright
-                  : colors.textMuted,
-              },
-            ]}
-          >
-            {dragging
-              ? 'Перетаскивайте вверх или вниз'
-              : isCurrent
-              ? 'Сейчас играет'
-              : isNextUp
-              ? 'Следующий • зажмите для перетаскивания'
-              : `${formatTime(item.durationMs)} • зажмите для перетаскивания`}
-          </Text>
-        </View>
-      </TouchableOpacity>
-
-      {dragging ? (
-        <Ionicons
-          name="reorder-three"
-          size={22}
-          color={colors.accent}
-          style={{ marginRight: 10 }}
-        />
-      ) : isCurrent ? (
-        <Ionicons
-          name={isPlaying ? 'volume-high' : 'pause-circle'}
-          size={20}
-          color={colors.accent}
-          style={{ marginRight: 10 }}
-        />
-      ) : (
-        <TouchableOpacity
-          style={styles.removeBtn}
-          onPress={() => onRemoveTrack(index)}
-        >
-          <Ionicons name="close-circle-outline" size={20} color={colors.textMuted} />
-        </TouchableOpacity>
-      )}
-    </Animated.View>
-  );
-}
-
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 const STORAGE_KEY = '@cloudbeat_state_v5';
 const STATE_FILENAME = 'cloudbeat_state_v5.json';
@@ -678,6 +435,98 @@ async function writePersistedState(payload) {
   } catch (e) {}
 }
 
+
+function MarqueeText({ text, style, speed = 34, pauseMs = 900 }) {
+  const [containerWidth, setContainerWidth] = useState(0);
+  const [textWidth, setTextWidth] = useState(0);
+  const translateX = useRef(new Animated.Value(0)).current;
+  const animationRef = useRef(null);
+
+  useEffect(() => {
+    if (animationRef.current) {
+      animationRef.current.stop();
+      animationRef.current = null;
+    }
+    translateX.stopAnimation();
+    translateX.setValue(0);
+
+    const overflow = Math.max(0, textWidth - containerWidth);
+    if (overflow <= 6 || containerWidth <= 0) return undefined;
+
+    const duration = Math.max(1800, Math.round((overflow / speed) * 1000));
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.delay(pauseMs),
+        Animated.timing(translateX, {
+          toValue: -overflow,
+          duration,
+          easing: Easing.linear,
+          useNativeDriver: true,
+        }),
+        Animated.delay(pauseMs),
+        Animated.timing(translateX, {
+          toValue: 0,
+          duration,
+          easing: Easing.linear,
+          useNativeDriver: true,
+        }),
+      ])
+    );
+    animationRef.current = loop;
+    loop.start();
+
+    return () => {
+      loop.stop();
+      if (animationRef.current === loop) animationRef.current = null;
+    };
+  }, [text, textWidth, containerWidth, speed, pauseMs, translateX]);
+
+  return (
+    <View
+      style={{ flex: 1, overflow: 'hidden' }}
+      onLayout={(event) => setContainerWidth(event.nativeEvent.layout.width)}
+    >
+      <Animated.View style={{ transform: [{ translateX }], alignSelf: 'flex-start' }}>
+        <Animated.Text
+          numberOfLines={1}
+          onTextLayout={(event) => {
+            const line = event.nativeEvent.lines && event.nativeEvent.lines[0];
+            const nextWidth = line ? line.width : 0;
+            if (Math.abs(nextWidth - textWidth) > 1) setTextWidth(nextWidth);
+          }}
+          style={[style, { flexShrink: 0 }]}
+        >
+          {text || ''}
+        </Animated.Text>
+      </Animated.View>
+    </View>
+  );
+}
+
+function ListFadeEdges({ color }) {
+  const opacities = [0.08, 0.18, 0.32, 0.5, 0.7, 0.9];
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      <View style={{ position: 'absolute', top: 0, left: 0, right: 0 }}>
+        {opacities.map((opacity, index) => (
+          <View
+            key={`top-${index}`}
+            style={{ height: 3, backgroundColor: color, opacity }}
+          />
+        ))}
+      </View>
+      <View style={{ position: 'absolute', bottom: 0, left: 0, right: 0 }}>
+        {opacities.slice().reverse().map((opacity, index) => (
+          <View
+            key={`bottom-${index}`}
+            style={{ height: 3, backgroundColor: color, opacity }}
+          />
+        ))}
+      </View>
+    </View>
+  );
+}
+
 function CloudBeatApp() {
   const [tab, setTab] = useState('home');
   const [paletteKey, setPaletteKey] = useState('lime');
@@ -688,8 +537,6 @@ function CloudBeatApp() {
   const fullPlayerVisibleRef = useRef(false);
   const [sheetTab, setSheetTab] = useState('controls');
   const sheetAnim = useRef(new Animated.Value(SCREEN_HEIGHT)).current;
-  const queueListRef = useRef(null);
-  const [queueScrollEnabled, setQueueScrollEnabled] = useState(true);
 
   const [tracks, setTracks] = useState([]);
   const tracksRef = useRef([]);
@@ -716,6 +563,7 @@ function CloudBeatApp() {
 
   const [queue, setQueue] = useState([]);
   const queueRef = useRef([]);
+  const [queueMoveIndex, setQueueMoveIndex] = useState(null);
   const [queueSourceLabel, setQueueSourceLabel] = useState('Все треки');
   const queueSourceRef = useRef('Все треки');
   const [currentIndex, setCurrentIndex] = useState(-1);
@@ -724,6 +572,7 @@ function CloudBeatApp() {
   const [sound, setSound] = useState(null);
   const soundRef = useRef(null);
   const playbackSessionSeqRef = useRef(0);
+  // Prevent overlapping starts and duplicate taps from creating multiple native sounds.
   const playbackQueueRef = useRef(Promise.resolve());
   const toggleInFlightRef = useRef(false);
   const pauseInFlightRef = useRef(false);
@@ -746,6 +595,8 @@ function CloudBeatApp() {
   const lastLoadedNotifTrackIdRef = useRef(null);
   const lastNotifProgressSyncRef = useRef(0);
   const lastNotifStateRef = useRef(null);
+  // Serialize native media-session updates so delayed play/pause calls cannot
+  // arrive out of order and make Android briefly flip the notification icon.
   const notificationSyncQueueRef = useRef(Promise.resolve());
   const notificationSyncSeqRef = useRef(0);
   const currentTrackRef = useRef(null);
@@ -755,9 +606,6 @@ function CloudBeatApp() {
 
   const [position, setPosition] = useState(0);
   const positionRef = useRef(0);
-  const [sliderDraft, setSliderDraft] = useState(null);
-  const pendingSeekTargetRef = useRef(null);
-  const seekSeqRef = useRef(0);
 
   const [duration, setDuration] = useState(0);
   const durationRef = useRef(0);
@@ -766,6 +614,7 @@ function CloudBeatApp() {
 
   const shimmerAnim = useRef(new Animated.Value(0)).current;
   const orbAnim = useRef(new Animated.Value(0)).current;
+  const pulseLoopsRef = useRef(null);
   const miniPlayerAnim = useRef(new Animated.Value(0)).current;
   const [miniPlayerMounted, setMiniPlayerMounted] = useState(false);
 
@@ -789,25 +638,6 @@ function CloudBeatApp() {
   useEffect(() => {
     recentTrackIdsRef.current = recentTrackIds;
   }, [recentTrackIds]);
-
-  useEffect(() => {
-    if (fullPlayerVisible && sheetTab === 'queue') {
-      const targetIdx = currentIndexRef.current >= 0 ? currentIndexRef.current : 0;
-      if (targetIdx > 0 && queueListRef.current) {
-        setTimeout(() => {
-          try {
-            queueListRef.current?.scrollToIndex({
-              index: targetIdx,
-              animated: false,
-              viewPosition: 0.12,
-            });
-          } catch (e) {}
-        }, 60);
-      }
-    } else {
-      setQueueScrollEnabled(true);
-    }
-  }, [fullPlayerVisible, sheetTab]);
 
   const recordRecentTrack = (trackId) => {
     if (!trackId) return [];
@@ -843,10 +673,9 @@ function CloudBeatApp() {
   }, [shouldShowMiniPlayer, miniPlayerAnim]);
 
   const startPulseAnimations = () => {
-    shimmerAnim.stopAnimation();
-    orbAnim.stopAnimation();
-    shimmerAnim.setValue(0);
-    orbAnim.setValue(0);
+    // Do not reset animated values when the app returns from background or
+    // when the player sheet opens. Resetting to zero caused the orb to jump.
+    if (pulseLoopsRef.current) return () => {};
 
     const loop1 = Animated.loop(
       Animated.sequence([
@@ -862,8 +691,7 @@ function CloudBeatApp() {
           easing: Easing.inOut(Easing.sin),
           useNativeDriver: true,
         }),
-      ]),
-      { resetBeforeIteration: true }
+      ])
     );
 
     const loop2 = Animated.loop(
@@ -880,15 +708,19 @@ function CloudBeatApp() {
           easing: Easing.inOut(Easing.sin),
           useNativeDriver: true,
         }),
-      ]),
-      { resetBeforeIteration: true }
+      ])
     );
 
+    pulseLoopsRef.current = [loop1, loop2];
     loop1.start();
     loop2.start();
+
     return () => {
       loop1.stop();
       loop2.stop();
+      if (pulseLoopsRef.current && pulseLoopsRef.current[0] === loop1) {
+        pulseLoopsRef.current = null;
+      }
     };
   };
 
@@ -909,7 +741,6 @@ function CloudBeatApp() {
   };
 
   const closeFullPlayer = () => {
-    setQueueScrollEnabled(true);
     Animated.timing(sheetAnim, {
       toValue: SCREEN_HEIGHT,
       duration: 420,
@@ -990,7 +821,7 @@ function CloudBeatApp() {
     return () => {
       stopLoops && stopLoops();
     };
-  }, [paletteKey, fullPlayerVisible]);
+  }, []);
 
   useEffect(() => {
     paletteKeyRef.current = paletteKey;
@@ -1092,7 +923,7 @@ function CloudBeatApp() {
         persistCurrentSnapshot({ positionMs: positionRef.current });
         AsyncStorage.setItem(ARTWORK_CACHE_KEY, JSON.stringify(artworkIndexRef.current)).catch(() => {});
       } else if (nextState === 'active') {
-        startPulseAnimations();
+        // Native-driver animations resume without resetting their current value.
       }
     });
     return () => {
@@ -1220,6 +1051,8 @@ function CloudBeatApp() {
       await TrackPlayer.setupPlayer({
         autoHandleInterruptions: false,
       });
+      // TrackPlayer is used only as Android's media-session/notification
+      // controller. expo-av remains the only audible player.
       if (typeof TrackPlayer.setVolume === 'function') {
         await TrackPlayer.setVolume(0).catch(() => {});
       }
@@ -1248,6 +1081,7 @@ function CloudBeatApp() {
             TP_Capability.SkipToPrevious,
             TP_Capability.SeekTo,
           ],
+          // A lower update rate avoids unnecessary Android media-session refreshes.
           progressUpdateEventInterval: 5,
         });
       }
@@ -1264,7 +1098,6 @@ function CloudBeatApp() {
 
   const syncNotificationProgress = async (posMs, durMs) => {
     if (!TrackPlayer || !notifReadyRef.current) return;
-    if (pendingSeekTargetRef.current !== null) return;
     const now = Date.now();
     if (now - lastNotifProgressSyncRef.current < 1200) return;
     lastNotifProgressSyncRef.current = now;
@@ -1287,6 +1120,7 @@ function CloudBeatApp() {
     const syncSeq = ++notificationSyncSeqRef.current;
 
     const runSync = async () => {
+      // Ignore obsolete updates that were waiting behind a slower native call.
       if (syncSeq !== notificationSyncSeqRef.current) return;
 
       try {
@@ -1330,6 +1164,7 @@ function CloudBeatApp() {
           }
         }
 
+        // A newer event may have arrived while native metadata was updating.
         if (syncSeq !== notificationSyncSeqRef.current) return;
 
         if (typeof TrackPlayer.seekTo === 'function' && typeof resolvedPosMs === 'number') {
@@ -1338,6 +1173,11 @@ function CloudBeatApp() {
 
         if (syncSeq !== notificationSyncSeqRef.current) return;
 
+        // TrackPlayer is a muted media-session controller; expo-av is the
+        // only audible player. Do not poll getPlaybackState here: Android can
+        // briefly report transient Ready/Buffering states while refreshing a
+        // media session, which can cause redundant play/pause commands and
+        // visible icon flicker in the notification shade.
         const desiredState = playing ? 'playing' : 'paused';
 
         if (lastNotifStateRef.current !== desiredState) {
@@ -1347,12 +1187,18 @@ function CloudBeatApp() {
             await TrackPlayer.pause();
           }
 
+          // Record the command that actually completed. If a newer request
+          // arrived meanwhile, it is queued next and will reconcile from here.
           lastNotifStateRef.current = desiredState;
         }
-      } catch (e) {}
+      } catch (e) {
+        // Notification controls must never interrupt audio playback.
+      }
     };
 
-    const queuedSync = notificationSyncQueueRef.current.catch(() => {}).then(runSync);
+    const queuedSync = notificationSyncQueueRef.current
+      .catch(() => {})
+      .then(runSync);
 
     notificationSyncQueueRef.current = queuedSync.catch(() => {});
     return queuedSync;
@@ -1378,13 +1224,14 @@ function CloudBeatApp() {
   const pausePlayback = async () => {
     if (pauseInFlightRef.current) return;
     pauseInFlightRef.current = true;
+    // Cancel a track load that has not attached its Sound object yet.
     playbackSessionSeqRef.current += 1;
     try {
       const currentSnd = soundRef.current;
       if (currentSnd) {
         const status = await currentSnd.getStatusAsync().catch(() => null);
         if (status && status.isLoaded) {
-          if (typeof status.positionMillis === 'number' && pendingSeekTargetRef.current === null) {
+          if (typeof status.positionMillis === 'number') {
             positionRef.current = status.positionMillis;
             setPosition(status.positionMillis);
           }
@@ -1430,6 +1277,7 @@ function CloudBeatApp() {
 
       const status = await currentSnd.getStatusAsync().catch(() => null);
       if (!status || !status.isLoaded) {
+        // A sound object can become unloaded during a track switch.
         if (queueRef.current.length > 0) {
           const idx = currentIndexRef.current >= 0 ? currentIndexRef.current : 0;
           await playFromQueue(idx, queueRef.current, queueSourceRef.current, positionRef.current);
@@ -1517,50 +1365,27 @@ function CloudBeatApp() {
     playFromQueue(prevIdx, q, queueSourceRef.current, 0);
   };
 
-  const applySeekPosition = async (rawTargetMs) => {
-    const maxPos = durationRef.current > 0 ? durationRef.current : rawTargetMs;
-    const targetMs = Math.max(0, Math.min(maxPos || rawTargetMs, Math.round(rawTargetMs)));
-    const token = ++seekSeqRef.current;
-    pendingSeekTargetRef.current = targetMs;
-
-    setSliderDraft(null);
-    setPosition(targetMs);
-    positionRef.current = targetMs;
-    persistCurrentSnapshot({ positionMs: targetMs });
-
-    const snd = soundRef.current;
-    if (snd) {
-      try {
-        await snd.setPositionAsync(targetMs);
-      } catch (e) {
-        if (token === seekSeqRef.current) {
-          pendingSeekTargetRef.current = null;
-        }
-        Alert.alert('Ошибка перемотки', e?.message || String(e));
-        return;
-      }
-    }
-
-    if (token === seekSeqRef.current) {
-      pendingSeekTargetRef.current = null;
-      positionRef.current = targetMs;
-      setPosition(targetMs);
-      await syncNotificationSession(
-        currentTrackRef.current,
-        isPlayingRef.current,
-        false,
-        targetMs,
-        durationRef.current
-      );
-    }
-  };
-
   const seekFromRemoteSeconds = async (sec) => {
     const ms = Math.max(0, Math.floor(sec * 1000));
-    await applySeekPosition(ms);
+    setPosition(ms);
+    positionRef.current = ms;
+    if (soundRef.current) {
+      await soundRef.current.setPositionAsync(ms).catch(() => {});
+    }
+    persistCurrentSnapshot({ positionMs: ms });
+    await syncNotificationSession(
+      currentTrackRef.current,
+      isPlayingRef.current,
+      false,
+      ms,
+      durationRef.current
+    );
   };
 
   useEffect(() => {
+    // The registered TrackPlayer playback service owns remote media-button
+    // events. Registering the same events here as well caused duplicate
+    // play/pause/skip commands when Android delivered one media-button press.
     remoteController.play = () => resumePlayback();
     remoteController.pause = () => pausePlayback();
     remoteController.next = () => playNextTrack();
@@ -1608,39 +1433,6 @@ function CloudBeatApp() {
     Alert.alert('Будет следующим', `«${track.title}» поставлен следующим в очереди.`);
   };
 
-  const moveTrackToSlot = (fromIndex, toIndex) => {
-    const currentQ = queueRef.current || [];
-    if (
-      fromIndex < 0 ||
-      fromIndex >= currentQ.length ||
-      toIndex < 0 ||
-      toIndex >= currentQ.length ||
-      fromIndex === toIndex
-    ) {
-      return false;
-    }
-
-    const nextQ = [...currentQ];
-    const [moved] = nextQ.splice(fromIndex, 1);
-    nextQ.splice(toIndex, 0, moved);
-
-    let nextCurrIdx = currentIndexRef.current;
-    if (currentIndexRef.current === fromIndex) {
-      nextCurrIdx = toIndex;
-    } else if (fromIndex < currentIndexRef.current && toIndex >= currentIndexRef.current) {
-      nextCurrIdx -= 1;
-    } else if (fromIndex > currentIndexRef.current && toIndex <= currentIndexRef.current) {
-      nextCurrIdx += 1;
-    }
-
-    setQueue(nextQ);
-    queueRef.current = nextQ;
-    setCurrentIndex(nextCurrIdx);
-    currentIndexRef.current = nextCurrIdx;
-    persistCurrentSnapshot({ queue: nextQ });
-    return true;
-  };
-
   const removeTrackFromQueue = (indexToRemove) => {
     const currentQ = queueRef.current || [];
     if (indexToRemove < 0 || indexToRemove >= currentQ.length) return;
@@ -1653,9 +1445,41 @@ function CloudBeatApp() {
     const nextIdx = indexToRemove < currIdx ? currIdx - 1 : currIdx;
     setQueue(nextQ);
     queueRef.current = nextQ;
+    setQueueMoveIndex(null);
     setCurrentIndex(nextIdx);
     currentIndexRef.current = nextIdx;
     persistCurrentSnapshot({ queue: nextQ });
+  };
+
+  const moveQueueTrack = (fromIndex, direction) => {
+    const currentQ = [...(queueRef.current || [])];
+    const currentIdx = currentIndexRef.current;
+    const toIndex = fromIndex + direction;
+
+    if (
+      fromIndex < 0 ||
+      fromIndex >= currentQ.length ||
+      toIndex < 0 ||
+      toIndex >= currentQ.length ||
+      fromIndex === currentIdx ||
+      toIndex === currentIdx
+    ) {
+      return;
+    }
+
+    const [movedTrack] = currentQ.splice(fromIndex, 1);
+    currentQ.splice(toIndex, 0, movedTrack);
+
+    let nextCurrentIndex = currentIdx;
+    if (fromIndex < currentIdx && toIndex > currentIdx) nextCurrentIndex -= 1;
+    else if (fromIndex > currentIdx && toIndex < currentIdx) nextCurrentIndex += 1;
+
+    setQueue(currentQ);
+    queueRef.current = currentQ;
+    setCurrentIndex(nextCurrentIndex);
+    currentIndexRef.current = nextCurrentIndex;
+    setQueueMoveIndex(toIndex);
+    persistCurrentSnapshot({ queue: currentQ });
   };
 
   useEffect(() => {
@@ -1727,8 +1551,6 @@ function CloudBeatApp() {
           const label = snap.lastSourceLabel || 'Все треки';
           setQueueSourceLabel(label);
           queueSourceRef.current = label;
-          pendingSeekTargetRef.current = null;
-          setSliderDraft(null);
           setPosition(savedPos);
           positionRef.current = savedPos;
           const dur = restoredTrack.durationMs || 0;
@@ -1838,6 +1660,8 @@ function CloudBeatApp() {
     if (status.isPlaying !== isPlayingRef.current) {
       setIsPlaying(status.isPlaying);
       isPlayingRef.current = status.isPlaying;
+      // Only mirror state here. Reloading the notification item on every
+      // play/pause transition can race with remote-control events.
       syncNotificationSession(
         currentTrackRef.current,
         status.isPlaying,
@@ -1852,7 +1676,7 @@ function CloudBeatApp() {
       durationRef.current = dur;
     }
 
-    if (!isSeekingRef.current && pendingSeekTargetRef.current === null) {
+    if (!isSeekingRef.current) {
       const pos = status.positionMillis || 0;
       positionRef.current = pos;
       setPosition(pos);
@@ -1904,6 +1728,8 @@ function CloudBeatApp() {
     const run = async () => {
       let newSound = null;
       try {
+        // A queued operation always unloads the previous sound before creating
+        // another one. This prevents short overlaps when users tap quickly.
         await unloadActiveSound();
         if (sessionId !== playbackSessionSeqRef.current) return;
 
@@ -1920,8 +1746,6 @@ function CloudBeatApp() {
         queueSourceRef.current = resolvedSource;
         setCurrentIndex(index);
         currentIndexRef.current = index;
-        pendingSeekTargetRef.current = null;
-        setSliderDraft(null);
         setPosition(initialPos);
         positionRef.current = initialPos;
 
@@ -1941,6 +1765,10 @@ function CloudBeatApp() {
 
         if (sessionId !== playbackSessionSeqRef.current) return;
 
+        // Create paused, attach the reference immediately, configure it, then
+        // start exactly once. `shouldPlay: true` used to start audio before
+        // soundRef was assigned, leaving a race where another command could
+        // create a second active sound.
         const created = await Audio.Sound.createAsync(
           { uri: track.uri },
           {
@@ -2016,27 +1844,76 @@ function CloudBeatApp() {
       }
     };
 
-    const queued = playbackQueueRef.current.catch(() => {}).then(run);
+    const queued = playbackQueueRef.current
+      .catch(() => {})
+      .then(run);
     playbackQueueRef.current = queued.catch(() => {});
     return queued;
   };
 
   const seekBySeconds = async (deltaSec) => {
-    const maxPos = durationRef.current || 0;
-    const basePos =
-      isSeekingRef.current && sliderDraft !== null
-        ? sliderDraft
-        : pendingSeekTargetRef.current !== null
-        ? pendingSeekTargetRef.current
-        : positionRef.current || 0;
-    const target = Math.max(0, maxPos > 0 ? Math.min(maxPos, basePos + deltaSec * 1000) : basePos + deltaSec * 1000);
-    await applySeekPosition(target);
+    if (!soundRef.current) return;
+    try {
+      const status = await soundRef.current.getStatusAsync();
+      if (!status.isLoaded) return;
+      const maxPos = status.durationMillis || durationRef.current || 0;
+      const target = Math.max(0, Math.min(maxPos, (status.positionMillis || 0) + deltaSec * 1000));
+      await soundRef.current.setPositionAsync(target);
+      setPosition(target);
+      positionRef.current = target;
+      persistCurrentSnapshot({ positionMs: target });
+      await syncNotificationSession(
+        currentTrackRef.current,
+        isPlayingRef.current,
+        false,
+        target,
+        maxPos
+      );
+    } catch (e) {
+      Alert.alert('Ошибка перемотки', e?.message || String(e));
+    }
   };
 
   const handleSeekComplete = async (valueMs) => {
-    setIsSeeking(false);
-    isSeekingRef.current = false;
-    await applySeekPosition(valueMs);
+    const target = Math.max(0, Math.min(durationRef.current || valueMs, Number(valueMs) || 0));
+    setPosition(target);
+    positionRef.current = target;
+
+    if (soundRef.current) {
+      try {
+        // Keep playback-status callbacks from writing an old position over the
+        // thumb while the native seek is still in progress.
+        isSeekingRef.current = true;
+        setIsSeeking(true);
+        await soundRef.current.setPositionAsync(target);
+        const settled = await soundRef.current.getStatusAsync().catch(() => null);
+        const finalPosition =
+          settled && settled.isLoaded && typeof settled.positionMillis === 'number'
+            ? settled.positionMillis
+            : target;
+
+        positionRef.current = finalPosition;
+        setPosition(finalPosition);
+        persistCurrentSnapshot({ positionMs: finalPosition });
+        await syncNotificationSession(
+          currentTrackRef.current,
+          isPlayingRef.current,
+          false,
+          finalPosition,
+          durationRef.current
+        );
+      } catch (e) {
+        Alert.alert('Ошибка перемотки', e?.message || String(e));
+      } finally {
+        // Let the just-completed native status update settle before unlocking.
+        isSeekingRef.current = false;
+        setIsSeeking(false);
+      }
+    } else {
+      persistCurrentSnapshot({ positionMs: target });
+      isSeekingRef.current = false;
+      setIsSeeking(false);
+    }
   };
 
   const handleSelectMode = async (nextMode) => {
@@ -2131,7 +2008,6 @@ function CloudBeatApp() {
 
   const currentArtwork = currentTrack ? artworkMap[currentTrack.id] : null;
   const activePlaylist = playlists.find((p) => p.id === activePlaylistId) || null;
-  const displayedPosition = isSeeking && sliderDraft !== null ? sliderDraft : position;
 
   const recentTracks = recentTrackIds
     .map((id) => tracks.find((t) => t.id === id))
@@ -2142,6 +2018,12 @@ function CloudBeatApp() {
     ? tracks.filter((t) => t.title.toLowerCase().includes(searchQuery.trim().toLowerCase()))
     : tracks;
 
+  // Hide already-played entries in the queue view. Keep the current track at
+  // the top, followed by the actual upcoming order.
+  const queueDisplayItems = queue
+    .map((track, queueIndex) => ({ track, queueIndex }))
+    .filter(({ queueIndex }) => currentIndex < 0 || queueIndex >= currentIndex);
+
   const rawPlaylistTracks = activePlaylist
     ? activePlaylist.trackIds.map((id) => tracks.find((t) => t.id === id)).filter(Boolean)
     : [];
@@ -2151,6 +2033,16 @@ function CloudBeatApp() {
         t.title.toLowerCase().includes(playlistSearchQuery.trim().toLowerCase())
       )
     : rawPlaylistTracks;
+
+  const coverAuraScale = shimmerAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.97, 1.06],
+  });
+
+  const coverAuraOpacity = shimmerAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.22, 0.55],
+  });
 
   const orbTranslateX = orbAnim.interpolate({
     inputRange: [0, 1],
@@ -2165,6 +2057,16 @@ function CloudBeatApp() {
   const orbScale = orbAnim.interpolate({
     inputRange: [0, 1],
     outputRange: [0.94, 1.16],
+  });
+
+  const playGlowScale = shimmerAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1, 1.24],
+  });
+
+  const playGlowOpacity = shimmerAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.25, 0.82],
   });
 
   const miniTranslateY = miniPlayerAnim.interpolate({
@@ -2321,17 +2223,15 @@ function CloudBeatApp() {
                   {isPlaying
                     ? 'Сейчас играет'
                     : currentTrack
-                    ? `Продолжить с ${formatTime(displayedPosition)}`
+                    ? `Продолжить с ${formatTime(position)}`
                     : 'Готов к запуску'}
                 </Text>
-                <MarqueeTitle
-                  text={currentTrack ? currentTrack.title : 'Нажмите Play или выберите трек'}
-                  style={[styles.heroTitle, { color: COLORS.text }]}
-                  active={tab === 'home' && !fullPlayerVisible && Boolean(currentTrack)}
-                />
+                <Text style={[styles.heroTitle, { color: COLORS.text }]} numberOfLines={1}>
+                  {currentTrack ? currentTrack.title : 'Нажмите Play или выберите трек'}
+                </Text>
                 <Text style={[styles.heroSub, { color: COLORS.accent }]}>
                   {currentTrack
-                    ? `${currentMode.label} (${currentMode.rate}x) • ${formatTime(displayedPosition)} / ${formatTime(duration)}`
+                    ? `${currentMode.label} (${currentMode.rate}x) • ${formatTime(position)} / ${formatTime(duration)}`
                     : `Найдено треков: ${tracks.length}`}
                 </Text>
               </View>
@@ -2384,7 +2284,7 @@ function CloudBeatApp() {
               >
                 <Ionicons name="list-outline" size={16} color={COLORS.text} />
                 <Text style={[styles.quickQueueText, { color: COLORS.text }]}>
-                  Очередь ({queue.length})
+                  Очередь ({queueDisplayItems.length})
                 </Text>
               </TouchableOpacity>
             </View>
@@ -2562,6 +2462,7 @@ function CloudBeatApp() {
           )}
 
           {!loadingTracks && (
+            <View style={{ flex: 1, position: 'relative' }}>
             <FlatList
               data={filteredTracks}
               keyExtractor={(item) => item.id}
@@ -2623,6 +2524,8 @@ function CloudBeatApp() {
                 );
               }}
             />
+            <ListFadeEdges color={COLORS.bg} />
+            </View>
           )}
         </View>
       )}
@@ -2780,6 +2683,7 @@ function CloudBeatApp() {
                 )}
               </View>
 
+              <View style={{ flex: 1, position: 'relative' }}>
               <FlatList
                 data={filteredPlaylistTracks}
                 keyExtractor={(item) => item.id}
@@ -2837,6 +2741,8 @@ function CloudBeatApp() {
                   );
                 }}
               />
+              <ListFadeEdges color={COLORS.bg} />
+              </View>
             </View>
           )}
         </View>
@@ -2871,13 +2777,11 @@ function CloudBeatApp() {
             >
               {renderTrackArtwork(currentTrack, 38, 10, 17)}
               <View style={{ flex: 1 }}>
-                <MarqueeTitle
-                  text={currentTrack.title}
-                  style={[styles.miniTitle, { color: COLORS.text }]}
-                  active={shouldShowMiniPlayer && !fullPlayerVisible}
-                />
+                <Text style={[styles.miniTitle, { color: COLORS.text }]} numberOfLines={1}>
+                  {currentTrack.title}
+                </Text>
                 <Text style={[styles.miniSub, { color: COLORS.textMuted }]}>
-                  {currentMode.label} • {formatTime(displayedPosition)}
+                  {currentMode.label} • {formatTime(position)}
                 </Text>
               </View>
             </TouchableOpacity>
@@ -2919,6 +2823,21 @@ function CloudBeatApp() {
               },
             ]}
           >
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                styles.sheetAmbientOrb,
+                {
+                  backgroundColor: COLORS.accentGlow,
+                  transform: [
+                    { translateX: orbTranslateX },
+                    { translateY: orbTranslateY },
+                    { scale: orbScale },
+                  ],
+                },
+              ]}
+            />
+
             <View style={styles.sheetTopBar}>
               <TouchableOpacity
                 style={[
@@ -3001,30 +2920,47 @@ function CloudBeatApp() {
             {sheetTab === 'controls' ? (
               <View style={styles.sheetControlsBody}>
                 <View style={styles.coverStage}>
+                  <Animated.View
+                    pointerEvents="none"
+                    style={[
+                      styles.coverAura,
+                      {
+                        backgroundColor: COLORS.accentGlow,
+                        opacity: coverAuraOpacity,
+                        transform: [{ scale: coverAuraScale }],
+                      },
+                    ]}
+                  />
                   <View
                     style={[
-                      styles.coverBox,
-                      { backgroundColor: COLORS.surface, borderColor: COLORS.border },
+                      styles.coverGlowWrap,
+                      { backgroundColor: COLORS.accentSoft, borderColor: COLORS.accentGlow },
                     ]}
                   >
-                    {currentArtwork ? (
-                      <Image
-                        source={{ uri: currentArtwork }}
-                        style={styles.coverImage}
-                        resizeMode="cover"
-                      />
-                    ) : (
-                      <Ionicons name="musical-notes" size={84} color={COLORS.accent} />
-                    )}
+                    <View
+                      style={[
+                        styles.coverBox,
+                        { backgroundColor: COLORS.surface, borderColor: COLORS.border },
+                      ]}
+                    >
+                      {currentArtwork ? (
+                        <Image
+                          source={{ uri: currentArtwork }}
+                          style={styles.coverImage}
+                          resizeMode="cover"
+                        />
+                      ) : (
+                        <Ionicons name="musical-notes" size={84} color={COLORS.accent} />
+                      )}
+                    </View>
                   </View>
                 </View>
 
                 <View style={styles.sheetTitleRow}>
                   <View style={{ flex: 1 }}>
-                    <MarqueeTitle
+                    <MarqueeText
                       text={currentTrack ? currentTrack.title : 'Трек не выбран'}
                       style={[styles.trackTitle, { color: COLORS.text }]}
-                      active={fullPlayerVisible && sheetTab === 'controls' && Boolean(currentTrack)}
                     />
                     <Text style={[styles.trackSub, { color: COLORS.textMuted }]} numberOfLines={1}>
                       {currentTrack
@@ -3080,25 +3016,24 @@ function CloudBeatApp() {
                     style={styles.slider}
                     minimumValue={0}
                     maximumValue={duration > 0 ? duration : 1}
-                    value={Math.min(displayedPosition, duration > 0 ? duration : 1)}
+                    value={Math.min(position, duration > 0 ? duration : 1)}
                     minimumTrackTintColor={COLORS.accent}
                     maximumTrackTintColor={COLORS.border}
                     thumbTintColor={COLORS.accentBright}
-                    onSlidingStart={(val) => {
+                    onSlidingStart={() => {
                       setIsSeeking(true);
                       isSeekingRef.current = true;
-                      setSliderDraft(val);
                     }}
                     onValueChange={(val) => {
-                      if (isSeekingRef.current) {
-                        setSliderDraft(val);
-                      }
+                      const nextPosition = Math.max(0, Math.min(durationRef.current || val, val));
+                      positionRef.current = nextPosition;
+                      setPosition(nextPosition);
                     }}
                     onSlidingComplete={handleSeekComplete}
                   />
                   <View style={styles.timeRow}>
                     <Text style={[styles.timeText, { color: COLORS.textMuted }]}>
-                      {formatTime(displayedPosition)}
+                      {formatTime(position)}
                     </Text>
                     <Text style={[styles.timeText, { color: COLORS.textMuted }]}>
                       {formatTime(duration)}
@@ -3176,6 +3111,17 @@ function CloudBeatApp() {
                   </TouchableOpacity>
 
                   <TouchableOpacity style={styles.playBtnWrapper} onPress={togglePlay}>
+                    <Animated.View
+                      pointerEvents="none"
+                      style={[
+                        styles.playBtnPulseRing,
+                        {
+                          backgroundColor: COLORS.accentGlow,
+                          opacity: playGlowOpacity,
+                          transform: [{ scale: playGlowScale }],
+                        },
+                      ]}
+                    />
                     <View style={[styles.playBtn, { backgroundColor: COLORS.accent }]}>
                       <Ionicons
                         name={isPlaying ? 'pause' : 'play'}
@@ -3197,41 +3143,104 @@ function CloudBeatApp() {
                 </View>
               </View>
             ) : (
+              <View style={{ flex: 1, position: 'relative' }}>
               <FlatList
-                ref={queueListRef}
-                data={queue}
-                scrollEnabled={queueScrollEnabled}
-                keyExtractor={(item, idx) => `${item.id}_${idx}`}
+                data={queueDisplayItems}
+                keyExtractor={(entry) => `${entry.track.id}_${entry.queueIndex}`}
                 contentContainerStyle={{ paddingBottom: 24 }}
-                getItemLayout={(_, idx) => ({
-                  length: QUEUE_ROW_HEIGHT,
-                  offset: QUEUE_ROW_HEIGHT * idx,
-                  index: idx,
-                })}
-                onScrollToIndexFailed={() => {}}
-                renderItem={({ item, index }) => {
+                renderItem={({ item: entry }) => {
+                  const item = entry.track;
+                  const index = entry.queueIndex;
                   const isCurrent = index === currentIndex;
-                  const isNextUp =
-                    currentIndex >= 0 &&
-                    index === (currentIndex + 1 < queue.length ? currentIndex + 1 : 0);
-
+                  const isMoveSelected = queueMoveIndex === index;
                   return (
-                    <DraggableQueueRow
-                      item={item}
-                      index={index}
-                      isCurrent={isCurrent}
-                      isNextUp={isNextUp}
-                      isPlaying={isPlaying}
-                      colors={COLORS}
-                      renderArtwork={renderTrackArtwork}
-                      onPressTrack={(idx) => playFromQueue(idx, queue, queueSourceLabel, 0)}
-                      onRemoveTrack={removeTrackFromQueue}
-                      onMoveTrack={moveTrackToSlot}
-                      onDragStateChange={(active) => setQueueScrollEnabled(!active)}
-                    />
+                    <View
+                      style={[
+                        styles.rowCard,
+                        {
+                          backgroundColor: isCurrent ? COLORS.surfaceAlt : COLORS.surface,
+                          borderColor: isCurrent ? COLORS.accent : COLORS.border,
+                        },
+                      ]}
+                    >
+                      <TouchableOpacity
+                        style={styles.rowMain}
+                        delayLongPress={320}
+                        onLongPress={() => {
+                          if (!isCurrent) setQueueMoveIndex(index);
+                        }}
+                        onPress={() => {
+                          setQueueMoveIndex(null);
+                          playFromQueue(index, queue, queueSourceLabel, 0);
+                        }}
+                      >
+                        {renderTrackArtwork(item, 40, 10, 18)}
+                        <View style={{ marginLeft: 12, flex: 1 }}>
+                          <Text style={[styles.rowTitle, { color: COLORS.text }]} numberOfLines={1}>
+                            {item.title}
+                          </Text>
+                          <Text style={[styles.rowSub, { color: COLORS.textMuted }]}>
+                            {isCurrent
+                              ? 'Сейчас играет'
+                              : index === currentIndex + 1 && !isShuffle
+                              ? `Следующий • ${formatTime(item.durationMs)}`
+                              : formatTime(item.durationMs)}
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+
+                      {isCurrent ? (
+                        <Ionicons
+                          name={isPlaying ? 'volume-high' : 'pause-circle'}
+                          size={20}
+                          color={COLORS.accent}
+                          style={{ marginRight: 10 }}
+                        />
+                      ) : isMoveSelected ? (
+                        <View style={{ flexDirection: 'row', alignItems: 'center', marginRight: 4 }}>
+                          <TouchableOpacity
+                            style={styles.removeBtn}
+                            disabled={index <= currentIndex + 1}
+                            onPress={() => moveQueueTrack(index, -1)}
+                          >
+                            <Ionicons
+                              name="arrow-up-circle"
+                              size={22}
+                              color={index <= currentIndex + 1 ? COLORS.textDim : COLORS.accent}
+                            />
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={styles.removeBtn}
+                            disabled={index >= queue.length - 1}
+                            onPress={() => moveQueueTrack(index, 1)}
+                          >
+                            <Ionicons
+                              name="arrow-down-circle"
+                              size={22}
+                              color={index >= queue.length - 1 ? COLORS.textDim : COLORS.accent}
+                            />
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={styles.removeBtn}
+                            onPress={() => setQueueMoveIndex(null)}
+                          >
+                            <Ionicons name="checkmark-circle" size={21} color={COLORS.textMuted} />
+                          </TouchableOpacity>
+                        </View>
+                      ) : (
+                        <TouchableOpacity
+                          style={styles.removeBtn}
+                          onPress={() => removeTrackFromQueue(index)}
+                        >
+                          <Ionicons name="close-circle-outline" size={20} color={COLORS.textMuted} />
+                        </TouchableOpacity>
+                      )}
+                    </View>
                   );
                 }}
               />
+              <ListFadeEdges color={COLORS.bg} />
+              </View>
             )}
           </Animated.View>
         </View>
@@ -3638,6 +3647,16 @@ const styles = StyleSheet.create({
     paddingTop: 14,
     paddingBottom: 18,
   },
+  sheetAmbientOrb: {
+    position: 'absolute',
+    // Match the background orb geometry; otherwise opening/closing the player
+    // swaps to a differently sized/positioned orb and looks like teleporting.
+    width: 280,
+    height: 280,
+    borderRadius: 140,
+    top: 40,
+    alignSelf: 'center',
+  },
   sheetTopBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -3685,6 +3704,17 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     marginTop: 4,
+  },
+  coverAura: {
+    position: 'absolute',
+    width: 228,
+    height: 228,
+    borderRadius: 46,
+  },
+  coverGlowWrap: {
+    borderRadius: 36,
+    padding: 4,
+    borderWidth: 1,
   },
   coverBox: {
     width: 192,
@@ -3816,6 +3846,12 @@ const styles = StyleSheet.create({
     height: 78,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  playBtnPulseRing: {
+    position: 'absolute',
+    width: 78,
+    height: 78,
+    borderRadius: 39,
   },
   playBtn: {
     width: 64,
